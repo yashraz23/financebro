@@ -104,7 +104,8 @@
   },
 
   // Services milestone 0 doesn't use stay off to save disk and RAM (docs/DECISIONS.md D-003).
-  // Storage comes back in M3 (screenshot inbox).
+  // Storage stays off: screenshots live in Postgres for at most 24 hours and pg_cron deletes them
+  // (docs/DECISIONS.md D-017).
   "realtime": {
     "enabled": false,
     // Bind realtime via either IPv4 or IPv6. (default: IPv4)

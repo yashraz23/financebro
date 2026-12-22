@@ -17,3 +17,5 @@ services:
         sync: false
       - key: WEB_ORIGIN # the Vercel URL, for CORS
         sync: false
+      - key: OPENROUTER_API_KEY # screenshot reader (M3); a key with its own monthly spend limit
+        sync: false

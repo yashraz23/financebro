@@ -13,6 +13,8 @@ disagree. The app's name lives only in `brand.json`.
   `uv run pytest -m "not db"` (offline), `uv run pytest -m db` (needs the stack)
 - Database: `pnpm exec supabase migration new <name>`, `pnpm db:reset`, `pnpm db:test` (pgTAP)
 - Demo data: `uv run python -m demo.seed --reset` (in apps/api; local stack only)
+- Screenshot eval: `pnpm eval:screens` (re-render `evals/screenshots`), then in apps/api
+  `uv run python -m pipelines.inbox.eval` (needs `OPENROUTER_API_KEY`; `--fake` checks the harness)
 - Brand: `pnpm check:brand` (no hard-coded name), `pnpm brand:rename-check` (rename works)
 - Deploy: `docs/DEPLOY.md` (Supabase, Render via `render.yaml`, Vercel). Ask before any deploy.
 
@@ -37,7 +39,8 @@ disagree. The app's name lives only in `brand.json`.
   Its contract is `docs/money-core.md`: change the contract first, then the code, and keep the
   goldens in `tests/money/test_goldens.py` and the independent `tests/money/oracle/` passing.
 - User requests reach the database only through `core/db.py` (`get_user_db` / `user_session`).
-  Only `demo/` and `pipelines/` may import `core/admin_db.py` (tested).
+  Only `demo/` and `pipelines/` may import `core/admin_db.py` (tested); `pipelines/inbox` serves
+  user requests and may not. Routes take `db: UserDb` (commits before the response is sent).
 - Every new table: RLS enabled and forced, `revoke all` from anon/authenticated/service_role,
   grant only what's needed to `authenticated`, `(select auth.uid())` policies, composite FKs to
   the owner. `supabase/tests/rls_catalog.test.sql` fails CI otherwise. Add rows for it to
@@ -60,6 +63,11 @@ disagree. The app's name lives only in `brand.json`.
 - Supabase CLI v3: local by default, `--remote` for hosted, config is `supabase/config.jsonc`.
   Every CLI command validates the email template path, so templates are generated on `pnpm install`.
 - FastAPI 0.168 nests included routers; list routes from `app.openapi()["paths"]`, not `app.routes`.
+- Model output is data: never log it, never store it raw (clean, redact, map to fixed lists), and
+  never let it decide what is saved. Locally, with no OpenRouter key, a fake reader stands in.
+- Server Actions cap bodies at 1 MB; images go through `app/(app)/inbox/upload/route.ts`.
+- Editing through shell scripts: backslashes in tool input arrive single (build them with
+  `chr(92)`), and the Write tool turns unicode escapes into the characters; ruff flags RUF001.
 - Local auth signs ES256 tokens; the API refuses HS256. PyJWT waits 30 s before refetching keys
   for an unknown key id.
 

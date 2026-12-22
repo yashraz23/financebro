@@ -13,7 +13,10 @@ REPO_ROOT = API_DIR.parent.parent
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=API_DIR / ".env", extra="ignore")
+    # Empty values fall back to the defaults, so a copied .env.example with blanks still works.
+    model_config = SettingsConfigDict(
+        env_file=API_DIR / ".env", extra="ignore", env_ignore_empty=True
+    )
 
     env: Literal["local", "test", "production"] = "local"
 
