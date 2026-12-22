@@ -153,6 +153,8 @@ def test_fx_matches_exact_half_even_arithmetic(
 
 # ---- Malformed repeat rules are refused, not misread (schedule) -------------------------------
 
+ARABIC_INDIC_04_15 = "".join(chr(0x0660 + int(c)) if c.isdigit() else c for c in "04-15")
+
 
 @pytest.mark.parametrize(
     "bad",
@@ -168,6 +170,10 @@ def test_fx_matches_exact_half_even_arithmetic(
         {"freq": "yearly", "dates": ["02-30"]},
         {"freq": "yearly", "dates": [115]},
         {"freq": "yearly", "dates": "01-15"},
+        {"freq": "yearly", "dates": ["04-15\n"]},  # trailing newline (fix check)
+        {"freq": "yearly", "dates": [ARABIC_INDIC_04_15]},  # non-ASCII digits
+        {"freq": "monthly", "anchor_date": "20270101"},  # compact ISO form
+        {"freq": "monthly", "anchor_date": "2027-W01-1"},  # ISO week form
     ],
 )
 def test_malformed_rules_are_refused(bad: dict[str, object]) -> None:

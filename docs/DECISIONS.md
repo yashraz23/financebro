@@ -205,3 +205,9 @@ while these gaps existed, so each now has a regression test (`tests/money/test_r
 Refuted, and why: floats passed where `int` is annotated (mypy --strict stops these at the
 boundary, and stored amounts are bigint), and duplicate bill refs in direct `forecast()` calls
 (refs are the caller's keys; `money.plan` always makes them unique).
+A follow-up fix check re-ran all 8 original scenarios: all fixed. It found two small gaps in
+rule parsing, now closed: yearly `MM-DD` and `anchor_date` must be exact ASCII `MM-DD` /
+`YYYY-MM-DD` strings (no trailing newline, other digits, or compact/week ISO forms). One known
+limit: a partial refund must be recorded as its own expense (as the contract says). Reusing the
+purchase's expense id takes off the whole share, so the layer that writes refunds (M3/M4) must
+enforce it.
