@@ -20,16 +20,30 @@ function apiEnv(): Record<string, string> {
 }
 
 type Person = { email: string; token: string };
+const created: string[] = [];
+
+// Each test's user is deleted afterwards, so local runs don't pile up accounts.
+test.afterAll(async ({ playwright }) => {
+  const env = apiEnv();
+  const ctx = await playwright.request.newContext();
+  for (const id of created.splice(0)) {
+    await ctx.delete(`${env.SUPABASE_URL}/auth/v1/admin/users/${id}`, {
+      headers: { apikey: env.SUPABASE_SECRET_KEY, Authorization: `Bearer ${env.SUPABASE_SECRET_KEY}` },
+    });
+  }
+  await ctx.dispose();
+});
 
 async function freshPerson(request: APIRequestContext): Promise<Person> {
   const env = apiEnv();
   const admin = { apikey: env.SUPABASE_SECRET_KEY, Authorization: `Bearer ${env.SUPABASE_SECRET_KEY}` };
   const email = `inbox-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.test`;
-  const created = await request.post(`${env.SUPABASE_URL}/auth/v1/admin/users`, {
+  const made = await request.post(`${env.SUPABASE_URL}/auth/v1/admin/users`, {
     headers: admin,
     data: { email, password: DEMO_PASSWORD, email_confirm: true },
   });
-  expect(created.ok()).toBeTruthy();
+  expect(made.ok()).toBeTruthy();
+  created.push((await made.json()).id as string);
   const login = await request.post(`${env.SUPABASE_URL}/auth/v1/token?grant_type=password`, {
     headers: { apikey: env.SUPABASE_SECRET_KEY },
     data: { email, password: DEMO_PASSWORD },

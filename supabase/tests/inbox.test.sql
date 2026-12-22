@@ -3,6 +3,12 @@ begin;
 create extension if not exists pgtap with schema extensions;
 select * from no_plan();
 
+-- The local database may already hold other people's uploads and usage (from e2e runs), so
+-- app-wide figures are checked as a change from here.
+create temporary table _before as
+  select public.stored_image_bytes() as bytes, public.llm_spend_this_month() as spend;
+grant select on _before to authenticated;
+
 insert into auth.users (id, email, raw_app_meta_data, raw_user_meta_data) values
   ('11111111-1111-4111-8111-111111111111', 'a@inbox.test', '{}', '{}'),
   ('22222222-2222-4222-8222-222222222222', 'b@inbox.test', '{}', '{}');
@@ -34,21 +40,25 @@ select results_eq(
   $$ values ('*/10 * * * *'::text, 'select public.sweep_upload_images()'::text, true) $$,
   'a pg_cron job sweeps expired screenshots every 10 minutes'
 );
-select is(public.stored_image_bytes(), 20::bigint, 'stored image bytes count every user''s undeleted images');
-select is(public.sweep_upload_images(), 2, 'the sweep deletes the expired image and the stuck read''s image');
+select is(public.stored_image_bytes() - (select bytes from _before), 20::bigint, 'stored image bytes count every user''s undeleted images');
+select ok(public.sweep_upload_images() >= 2, 'the sweep deletes the expired image and the stuck read''s image');
 select results_eq(
   $$ select status, error_code from public.uploads where id = 'a5000000-0000-4000-8000-000000000006' $$,
   $$ values ('failed'::text, 'reader_timeout'::text) $$,
   'a read stuck for over 5 minutes is marked failed'
 );
 select results_eq(
-  'select upload_id from public.upload_images order by upload_id',
+  $$ select upload_id from public.upload_images
+     where user_id in ('11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222')
+     order by upload_id $$,
   $$ values ('a5000000-0000-4000-8000-000000000002'::uuid), ('b5000000-0000-4000-8000-000000000003'::uuid) $$,
   'fresh images stay until their 24 hours are up'
 );
 select isnt((select image_deleted_at from public.uploads where id = 'a5000000-0000-4000-8000-000000000001'), null, 'the upload records when its image went');
-select is((select count(*)::int from public.uploads), 5, 'upload rows (fingerprints for "already added") are kept');
-select is(public.sweep_upload_images(), 0, 'running the sweep again deletes nothing more');
+select is((select count(*)::int from public.uploads where user_id in ('11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222')), 5, 'upload rows (fingerprints for "already added") are kept');
+select is((select count(*)::int from public.upload_images where upload_id in ('a5000000-0000-4000-8000-000000000001', 'a5000000-0000-4000-8000-000000000006')), 0, 'the expired images stay gone');
+select lives_ok('select public.sweep_upload_images()', 'running the sweep again is harmless');
+select is((select count(*)::int from public.upload_images where upload_id in ('a5000000-0000-4000-8000-000000000002', 'b5000000-0000-4000-8000-000000000003')), 2, 'and still keeps the fresh ones');
 
 select throws_ok(
   $$ insert into public.uploads (user_id, image_sha256, width, height, byte_size, delete_after)
@@ -91,7 +101,7 @@ select throws_ok($$ delete from public.llm_usage $$, '42501', null, 'a user cann
 select throws_ok(
   $$ update public.upload_images set bytes = '\x00' $$, '42501', null, 'stored images are never edited in place'
 );
-select is(public.llm_spend_this_month(), 4000::bigint, 'app-wide spend counts everyone, this month only');
+select is(public.llm_spend_this_month() - (select spend from _before), 4000::bigint, 'app-wide spend counts everyone, this month only');
 select throws_ok(
   $$ insert into public.upload_images (upload_id, user_id, bytes)
      values ('b5000000-0000-4000-8000-000000000004', '11111111-1111-4111-8111-111111111111', '\xffd8ff') $$,
