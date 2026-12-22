@@ -1,0 +1,121 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6 # version from package.json "packageManager"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter web lint
+      - run: pnpm --filter web typecheck
+      - run: pnpm --filter web test
+      - run: pnpm check:brand
+
+  api:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: ruff
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - run: uv run mypy .
+      # Everything that needs no database: money core and its import boundary (sockets off),
+      # token verification, auth on every route, import boundaries, brand, demo data.
+      - run: uv run pytest -m "not db"
+
+  integration:
+    # Two users can't see each other's data (SQL and HTTP), the browser flow works at 390px and
+    # 1280px, and renaming brand.json changes the name everywhere (SPEC section 12, M0).
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - run: pnpm install --frozen-lockfile # also writes the login email templates
+      - run: uv sync --locked
+        working-directory: apps/api
+      - name: Start local Supabase (CLI version pinned in pnpm-lock.yaml)
+        run: pnpm exec supabase start
+      - run: node scripts/env.mjs
+      - name: Row-level security tests (pgTAP)
+        run: pnpm exec supabase test db
+      - name: Seed demo people and test users
+        run: uv run python -m demo.seed
+        working-directory: apps/api
+      - name: API isolation tests against the database
+        run: uv run pytest -m db
+        working-directory: apps/api
+      - run: pnpm --filter web exec playwright install --with-deps chromium
+      - run: pnpm --filter web build
+      - name: Browser tests (390px and 1280px)
+        run: pnpm --filter web e2e
+      - name: Brand rename check
+        run: pnpm brand:rename-check
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report
+          retention-days: 7
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  attribution:
+    # docs/DECISIONS.md D-002: no AI credited as author or co-author in any commit.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Reject AI attribution in this PR's commits
+        run: |
+          range="origin/${{ github.base_ref }}..HEAD"
+          if git log --format=%B "$range" | grep -Eiq 'co-authored-by:.*(claude|anthropic|openai|copilot|gpt|gemini)|generated (with|by) .*(claude|copilot|chatgpt)|noreply@anthropic\.com'; then
+            echo "::error::AI attribution found in a commit message (docs/DECISIONS.md D-002)"
+            git log --format='%h %s' "$range"
+            exit 1
+          fi
+          echo "no AI attribution in $(git rev-list --count "$range") commits"
