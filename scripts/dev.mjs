@@ -1,7 +1,7 @@
 // One command starts everything on Windows, macOS or Linux: `pnpm dev` (SPEC §12 M0).
-// 1. checks free disk space   2. makes sure Docker is running   3. starts local Supabase
-// 4. writes local env files   5. applies migrations and seeds demo data if missing
-// 6. runs the web app (:3000) and the API (:8000) side by side.
+// 1. checks free disk space   2. makes sure Docker is running   3. writes login email templates
+// 4. starts local Supabase    5. writes local env files   6. applies migrations, seeds demo data
+// if missing   7. runs the web app (:3000) and the API (:8000) side by side.
 import { spawnSync } from "node:child_process";
 import { existsSync, statfsSync } from "node:fs";
 import path from "node:path";
@@ -49,6 +49,9 @@ if (!run("docker info", { quiet: true })) {
   if (!up) fail("Docker did not start. Open Docker Desktop yourself, wait until it says running, then run `pnpm dev` again.");
 }
 console.log("Docker is running");
+
+step("Writing login email templates from brand.json");
+if (!run("node scripts/gen-email-templates.mjs")) fail("Generating email templates failed.");
 
 step("Starting local Supabase (database, login, email inbox)");
 if (!run("pnpm exec supabase start")) fail("`supabase start` failed. See the output above.");

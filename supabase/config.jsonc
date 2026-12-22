@@ -289,13 +289,14 @@
       //   "sender_name": "Admin"
       // },
 
-      // Uncomment to customize email template
-      // "template": {
-      //   "invite": {
-      //     "subject": "You have been invited",
-      //     "content_path": "./supabase/templates/invite.html"
-      //   }
-      // },
+      // Generated from brand.json by scripts/gen-email-templates.mjs (run by `pnpm dev` and CI).
+      // The subject stays brand-free because this file can't read brand.json; the body names the app.
+      "template": {
+        "confirmation": {
+          "subject": "Confirm your email address",
+          "content_path": "./supabase/templates/confirmation.html"
+        }
+      },
 
       // Uncomment to customize notification email template
       // "notification": {
