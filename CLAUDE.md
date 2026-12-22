@@ -33,6 +33,8 @@ disagree. The app's name lives only in `brand.json`.
 - Never type the app name in `apps/`, migrations, table names, storage keys or routes. Web reads
   `lib/brand.ts`, the API reads `core/brand.py`, prompts use `{app_name}`.
 - `apps/api/money/` imports only pure stdlib and itself, and makes no network calls (tested).
+  Its contract is `docs/money-core.md`: change the contract first, then the code, and keep the
+  goldens in `tests/money/test_goldens.py` and the independent `tests/money/oracle/` passing.
 - User requests reach the database only through `core/db.py` (`get_user_db` / `user_session`).
   Only `demo/` and `pipelines/` may import `core/admin_db.py` (tested).
 - Every new table: RLS enabled and forced, `revoke all` from anon/authenticated/service_role,

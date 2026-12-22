@@ -149,6 +149,27 @@ Goldens (SPEC §10; balance 114000, buffer 10000, 35 days, no other events unles
 | SPEC §8 board: bills 699 day 2, 90000 day 9, 3500 day 24; pay 62000 days 11 and 25; 2200/day, cautious 3000/day | Spotify Clear (window days 2–8), Rent Tight (window days 9–10: expected 3501 then 1301; cautious −3699 then −6699), Phone Clear (day 24 only: expected 29001, cautious 9801) |
 | same board with buffer 30000 | Phone Tight |
 
+## Clarifications (from the independent oracle tests, M1)
+
+The oracle tests (`tests/money/oracle/`) were written from this contract without the code, and
+they flagged these points. Each is now stated as a rule; the implementation and both test suites
+agree on all of them.
+
+- `group_net_balances`: every member named in a currency's expenses or settlements appears in that
+  currency's book, even at 0; a currency appears only if something was in it.
+- `simplify` returns payments in the order the greedy loop makes them.
+- Monthly `interval: n` means every n months from the anchor; like weekly, monthly rules produce
+  dates before the anchor too, when `start` is earlier.
+- Errors not named above are `ValueError`s, raised when the function is called: same currency
+  with a rate other than 1, rate <= 0, unknown currency, event day outside 1..days, a negative
+  event amount, a ledger currency mismatch, expense shares that don't add up.
+- `fx.convert` raises `TypeError` for any rate that isn't a `Decimal`, including `int` and `str`.
+- `ScheduleError` also covers a malformed `anchor_date` and missing `days`/`dates`.
+- Semimonthly day 29/30/31 clamps to a shorter month's last day; `occurrences` with
+  `start > end` returns `[]`.
+- `what_if`: from `extra_day` on, both lines are exactly `extra_minor` lower; before it, unchanged.
+- `apply` appends the new transaction at the end of `LedgerState.transactions`.
+
 ## `money.proposals` (SPEC §2 rule 3)
 
 - `Proposal(id: str, kind: "add_transaction", txn: Txn)`;
