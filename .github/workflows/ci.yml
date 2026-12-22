@@ -36,7 +36,7 @@ jobs:
         working-directory: apps/api
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2 # no floating major tag upstream
         with:
           enable-cache: true
       - run: uv sync --locked
@@ -62,7 +62,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2 # no floating major tag upstream
         with:
           enable-cache: true
       - run: pnpm install --frozen-lockfile # also writes the login email templates
@@ -94,6 +94,9 @@ jobs:
 
   secrets:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read # gitleaks lists the PR's commits to scan them
     steps:
       - uses: actions/checkout@v7
         with:
