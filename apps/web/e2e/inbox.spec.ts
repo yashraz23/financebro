@@ -205,12 +205,39 @@ test("a share that missed the service worker explains itself", async ({ page, re
   await expect(notice(page)).toContainText("didn't reach the app");
 });
 
+test("a screenshot of a subscription payment marks the bill paid once", async ({ page, request }) => {
+  const me = await freshPerson(request);
+  // The eval screenshot m01 shows Lark Streaming -$16.99 on 2026-12-20; the bill is due two days later.
+  const bill = await request.post(`${API}/bills`, {
+    headers: { Authorization: `Bearer ${me.token}` },
+    data: { name: "Lark Streaming", amount_minor: 1699, due_on: "2026-12-22", repeat: "monthly", type: "subscription" },
+  });
+  expect(bill.ok()).toBeTruthy();
+  await signInAs(page, me);
+  await upload(page, "m01-list.png");
+  const card = page.getByRole("form").filter({ hasText: "Lark Streaming" });
+  await expect(card.getByRole("checkbox", { name: /This pays your Lark Streaming bill due 2026-12-22/ })).toBeChecked();
+  await card.getByRole("button", { name: "Add $16.99 and mark Lark Streaming paid" }).click();
+  await expect(justDone(page)).toContainText("Added $16.99 at Lark Streaming.", { timeout: 15_000 });
+  const bills = (await (await request.get(`${API}/bills`, { headers: { Authorization: `Bearer ${me.token}` } })).json()) as {
+    name: string;
+    next_due_on: string;
+  }[];
+  expect(bills.find((b) => b.name === "Lark Streaming")?.next_due_on).toBe("2027-01-22");
+  const added = await transactions(request, me);
+  expect(added.map((t) => t.amount_minor)).toEqual([-1699]); // the payment, once
+});
+
 test("capture the inbox for review", async ({ page, request }, info) => {
   const dir = process.env.SCREENSHOT_DIR;
   test.skip(!dir, "set SCREENSHOT_DIR to save evidence screenshots");
   const me = await freshPerson(request);
+  await request.post(`${API}/bills`, {
+    headers: { Authorization: `Bearer ${me.token}` },
+    data: { name: "Lark Streaming", amount_minor: 1699, due_on: "2026-12-22", repeat: "monthly", type: "subscription" },
+  });
   await signInAs(page, me);
-  await upload(page, "m02-list-dark-minus.png");
+  await upload(page, "m01-list.png");
   await upload(page, "e01-euro-detail.png");
   await upload(page, "d01-declined-detail.png");
   await page.screenshot({ path: path.join(dir!, `inbox-${info.project.name}.png`), fullPage: true });
