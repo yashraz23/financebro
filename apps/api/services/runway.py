@@ -381,7 +381,11 @@ def load_inputs(db: Session, now: datetime) -> RunwayInputs:
         text(
             # Spending history starts with the first purchase or refund. A balance snapshot (from
             # onboarding or a correction) is not spending history (DECISIONS D-016).
-            "select min(occurred_at) from public.transactions where kind in ('purchase', 'refund')"
+            "select min(t.occurred_at) from public.transactions t"
+            " where t.kind in ('purchase', 'refund') and not t.excluded_from_spend"
+            # A recorded bill payment is not everyday spending, so it can't start history either.
+            " and not exists (select 1 from public.bill_occurrences o"
+            " where o.paid_transaction_id = t.id)"
         )
     ).scalar_one_or_none()
     tz = _zone(profile["time_zone"])

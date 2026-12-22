@@ -45,9 +45,14 @@ export function parseAmountToMinor(
 ): number | null {
   // Balances can be negative (an overdrawn account); purchases and bills never are.
   const trimmed = text.trim();
-  const negative = Boolean(opts.allowNegative) && /^[-−]/.test(trimmed.replace(/^[^\d-−]*(?=[-−])/, ""));
+  const minuses = (trimmed.match(/[-−]/g) ?? []).length;
+  const firstDigit = trimmed.search(/\d/);
+  // At most one minus, and only before the first digit ("-45", "-$45", "$-45"); "45-" or "4-5" is
+  // not a clear amount.
+  if (minuses > 1 || (minuses === 1 && (firstDigit === -1 || trimmed.search(/[-−]/) > firstDigit))) return null;
+  if (minuses === 1 && !opts.allowNegative) return null;
+  const negative = minuses === 1;
   const cleaned = trimmed.replace(/[-−]/g, "").replace(/^[^\d]+/, "").replace(/[^\d.,]+$/, "").replace(/,/g, "");
-  if (/[-−]/.test(trimmed) && !opts.allowNegative) return null;
   const match = /^(\d+)(?:\.(\d+))?$/.exec(cleaned);
   if (!match) return null;
   const digits = fractionDigits(currency);

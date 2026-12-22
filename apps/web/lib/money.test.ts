@@ -26,6 +26,9 @@ describe("parseAmountToMinor", () => {
     expect(parseAmountToMinor("-$45", "USD", { allowNegative: true })).toBe(-4500);
     expect(parseAmountToMinor("$-45", "USD", { allowNegative: true })).toBe(-4500);
     expect(parseAmountToMinor("-45", "USD")).toBeNull();
+    for (const unclear of ["45-", "4-5", "1-000", "--45"]) {
+      expect(parseAmountToMinor(unclear, "USD", { allowNegative: true })).toBeNull();
+    }
   });
   it("refuses unclear amounts instead of guessing", () => {
     expect(parseAmountToMinor("12.345", "USD")).toBeNull();

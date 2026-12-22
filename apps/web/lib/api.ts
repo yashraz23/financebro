@@ -130,6 +130,9 @@ async function call<T>(method: string, path: string, accessToken: string, body?:
     try {
       const payload = (await res.json()) as { detail?: unknown };
       if (typeof payload.detail === "string") detail = payload.detail;
+      // Validation errors come as a list; show the first message in plain words.
+      const first = Array.isArray(payload.detail) ? (payload.detail[0] as { msg?: unknown } | undefined) : undefined;
+      if (typeof first?.msg === "string") detail = first.msg.replace(/^Value error, /, "");
     } catch {
       /* keep the generic message */
     }

@@ -63,7 +63,7 @@ def _currency(code: str | None) -> str | None:
     try:
         minor_unit_exponent(upper)
     except UnknownCurrencyError:
-        raise ValueError(f"unknown currency {code!r}") from None
+        raise ValueError("unknown currency code") from None  # never echo input (SPEC §9)
     return upper
 
 
@@ -127,10 +127,10 @@ def onboard(body: Onboarding, db: Annotated[Session, Depends(get_user_db)]) -> d
 
     Running it again (e.g. to change answers) updates the profile and can correct the balance, but
     never adds a second paycheck or bill: those are managed on their own pages afterwards."""
-    already_onboarded = (
-        db.execute(text("select age_confirmed_at from public.profiles")).scalar_one_or_none()
-        is not None
-    )
+    # Guard by what exists, not by a profile flag: a first run that skipped the currency created
+    # no income or bill, so a later run must still be able to add them.
+    has_income = db.execute(text("select exists (select 1 from public.incomes)")).scalar_one()
+    has_bill = db.execute(text("select exists (select 1 from public.bills)")).scalar_one()
     db.execute(
         text(
             "update public.profiles set country = coalesce(:country, country),"
@@ -183,7 +183,7 @@ def onboard(body: Onboarding, db: Annotated[Session, Depends(get_user_db)]) -> d
         )
         created["account_id"] = str(account_id)
 
-    if body.next_income is not None and not already_onboarded:
+    if body.next_income is not None and not has_income:
         pattern = INCOME_PATTERN.get(body.income_pattern or "", "one_time")
         if body.next_income.repeat != "once" and pattern == "one_time":
             pattern = "regular"
@@ -208,7 +208,7 @@ def onboard(body: Onboarding, db: Annotated[Session, Depends(get_user_db)]) -> d
             ).scalar_one()
         )
 
-    if body.biggest_bill is not None and not already_onboarded:
+    if body.biggest_bill is not None and not has_bill:
         created["bill_id"] = str(
             _insert_bill(db, currency, body.biggest_bill.model_dump(), created["account_id"])
         )
@@ -367,7 +367,7 @@ def add_bill(body: NewBill, db: Annotated[Session, Depends(get_user_db)]) -> dic
 
 
 class MarkPaid(BaseModel):
-    due_on: DueDate
+    due_on: date  # checked against the bill's own schedule below, so no fixed range
     # Record the payment as a transaction (linked to the bill, so it lowers the balance but never
     # counts as everyday spending). Off when the payment is already in the ledger.
     record_payment: bool = True
@@ -383,6 +383,9 @@ def mark_bill_paid(
             text(
                 "select name, type, amount_minor, currency, next_due_on, repeat_rule, account_id"
                 " from public.bills where id = :id and archived_at is null"
+                # Lock the bill: concurrent mark-paid calls for it run one after another, so the
+                # "already paid" check below can't be raced into recording two payments.
+                " for update"
             ),
             {"id": bill_id},
         )
@@ -391,6 +394,17 @@ def mark_bill_paid(
     )
     if bill is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Bill not found.")
+    try:
+        rule = parse_rule(bill["repeat_rule"])
+    except ScheduleError:
+        rule = None
+    on_schedule = body.due_on == bill["next_due_on"] or (
+        rule is not None and body.due_on in occurrences(rule, body.due_on, body.due_on)
+    )
+    if not on_schedule:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "That isn't one of this bill's due dates."
+        )
     already_paid = db.execute(
         text("select status from public.bill_occurrences where bill_id = :b and due_on = :due"),
         {"b": bill_id, "due": body.due_on},
@@ -408,12 +422,24 @@ def mark_bill_paid(
                 {"cur": bill["currency"]},
             ).scalar_one_or_none()
         )
-        if account_id is not None:
+        # A due date before the account's latest balance snapshot is already reflected in that
+        # balance (the user typed it after paying), so recording it again would count it twice.
+        snapshot_at = (
+            db.execute(
+                text("select max(as_of) from public.balance_snapshots where account_id = :a"),
+                {"a": account_id},
+            ).scalar_one_or_none()
+            if account_id is not None
+            else None
+        )
+        already_in_balance = snapshot_at is not None and body.due_on < snapshot_at.date()
+        if account_id is not None and not already_in_balance:
             txn_id = db.execute(
                 text(
                     "insert into public.transactions (account_id, amount_minor, currency, kind,"
-                    " merchant, category, occurred_at, source)"
-                    " values (:a, :amt, :cur, 'purchase', :m, :c, now(), 'manual') returning id"
+                    " merchant, category, occurred_at, source, excluded_from_spend)"
+                    " values (:a, :amt, :cur, 'purchase', :m, :c, now(), 'manual', true)"
+                    " returning id"
                 ),
                 {
                     "a": account_id,
@@ -445,10 +471,6 @@ def mark_bill_paid(
     # Paying the current due date moves the bill to its next unpaid date, so later repeats don't
     # pile up as overdue. A one-time bill stays on its date (now paid, so it leaves the line).
     next_due = bill["next_due_on"]
-    try:
-        rule = parse_rule(bill["repeat_rule"])
-    except ScheduleError:
-        rule = None
     if rule is not None and body.due_on == bill["next_due_on"]:
         settled = {
             r[0]

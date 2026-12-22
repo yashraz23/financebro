@@ -49,7 +49,15 @@ export function BillList({ bills }: { bills: Bill[] }) {
                 onClick={() =>
                   start(async () => {
                     const r = await runAction(() => markBillPaid(b.id, b.next_due_on));
-                    setMessage(r.ok ? `Marked ${b.name} paid for ${b.next_due_on} and recorded the payment.` : r.error);
+                    setMessage(
+                      r.ok
+                        ? `Marked ${b.name} paid for ${b.next_due_on}` +
+                            (r.data.transaction_id
+                              ? " and recorded the payment."
+                              : " (no payment recorded: no amount, or your balance already includes it).") +
+                            ` Next due ${r.data.next_due_on}.`
+                        : r.error,
+                    );
                   })
                 }
               >

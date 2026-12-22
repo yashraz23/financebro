@@ -122,7 +122,7 @@ export function RunwayView({ runway, accounts }: { runway: Runway; accounts: Acc
             </label>
             <label className="flex flex-col text-sm">
               Balance your bank shows
-              <input name="amount" inputMode="decimal" required className="w-40 rounded border border-current/40 bg-card px-2 py-2 text-base" />
+              <input name="amount" inputMode="text" placeholder="-45 if overdrawn" required className="w-40 rounded border border-current/40 bg-card px-2 py-2 text-base" />
             </label>
             <button type="submit" disabled={pending} className="rounded-md bg-sign-yellow px-4 py-2 font-bold text-asphalt">
               Save balance

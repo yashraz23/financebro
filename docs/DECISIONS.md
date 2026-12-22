@@ -275,3 +275,15 @@ refuted or duplicates):
 Refuted: currency digits differing between Intl and the API's table (no M2 path offers those
 currencies), skipped income pattern not counting typed income (intentional per §7.4), and card bill
 amounts (no M2 path creates card accounts).
+A follow-up fix check confirmed all 12 fixes, and found regressions in them, now closed:
+- A recorded bill payment is marked `excluded_from_spend` and is linked, so it never starts
+  spending history (it had brought back the dropped-estimate bug).
+- Mark-paid locks the bill row (`for update`), so concurrent calls record one payment, not four.
+- Only a real due date (the stored next date or a date on the bill's rule) can be marked paid. A
+  date before the account's latest balance snapshot records no payment, because the balance the
+  user gave already includes it.
+- Onboarding adds a paycheck or bill only if none exists yet (a first run that skipped the
+  currency created none).
+- Balance fields accept one leading minus and use a text keypad (the iPhone decimal keypad has no
+  minus key). Validation messages reach the user in plain words, and the currency error no longer
+  repeats what was typed. The bills page says whether a payment was recorded.

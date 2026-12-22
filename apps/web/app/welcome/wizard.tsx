@@ -170,7 +170,7 @@ export function Wizard() {
           {!currency && <p className="text-sm">Pick a currency in step 1 to add amounts.</p>}
           <label className="flex flex-col gap-1">
             <span className="font-bold">Money in your main account now ({currency || "currency?"})</span>
-            <input value={balance} onChange={(e) => setBalance(e.target.value)} inputMode="decimal" className={input} disabled={!currency} />
+            <input value={balance} onChange={(e) => setBalance(e.target.value)} inputMode="text" placeholder="e.g. 1140 or -45 if overdrawn" className={input} disabled={!currency} />
           </label>
           {pattern !== "none" && (
             <fieldset className="flex flex-col gap-2">

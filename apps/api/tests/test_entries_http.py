@@ -6,7 +6,8 @@ from nothing to a Runway with one request, then check entries move the line.
 
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
@@ -222,10 +223,13 @@ def test_paying_a_bill_moves_it_on_and_records_the_payment(
         if next_due > TODAY.isoformat():
             break
         paid = client.post(f"/bills/{bill}/paid", headers=fresh, json={"due_on": next_due})
-        assert paid.status_code == 200 and paid.json()["transaction_id"]
+        assert paid.status_code == 200
+        # These dates are before the balance was given, so it already includes them: no new
+        # payment is recorded (the current date's payment is covered by the history test).
+        assert paid.json()["transaction_id"] is None
     after = client.get("/runway", headers=fresh).json()
     assert not [d for d in after["departures"] if d["name"] == "Gym" and d["overdue"]]
-    assert after["balance_minor"] < before["balance_minor"]  # the payments left the account
+    assert after["balance_minor"] == before["balance_minor"]  # already in the given balance
     assert after["daily_spend_minor"] == before["daily_spend_minor"]  # never everyday spending
     assert created["bill_id"]
 
@@ -269,3 +273,89 @@ def test_out_of_range_dates_and_control_characters_are_refused(
     )
     nul = client.post("/transactions", headers=fresh, json={**txn, "merchant": "Corner\u0000Shop"})
     assert nul.status_code == 422 and "Corner" not in nul.text
+
+
+# ---- Regressions from the M2 fix check (DECISIONS D-016) -------------------------------------
+
+
+def _bill(client: TestClient, auth: dict[str, str], due: date) -> str:
+    r = client.post(
+        "/bills",
+        headers=auth,
+        json={"name": "Gym", "amount_minor": 4000, "due_on": due.isoformat(), "type": "other"},
+    )
+    assert r.status_code == 201
+    bill_id: str = r.json()["id"]
+    return bill_id
+
+
+def test_a_recorded_bill_payment_never_starts_spending_history(
+    client: TestClient, fresh: dict[str, str]
+) -> None:
+    _onboard(client, fresh)
+    bill = _bill(client, fresh, TODAY)
+    assert client.post(
+        f"/bills/{bill}/paid", headers=fresh, json={"due_on": TODAY.isoformat()}
+    ).json()["transaction_id"]
+    r = client.get("/runway", headers=fresh).json()
+    assert r["rough"] is True and r["daily_spend_minor"] == 2500  # still the estimate
+
+
+def test_concurrent_mark_paid_records_one_payment(
+    client: TestClient, fresh: dict[str, str]
+) -> None:
+    _onboard(client, fresh)
+    bill = _bill(client, fresh, TODAY)
+    before = client.get("/runway", headers=fresh).json()["balance_minor"]
+
+    def pay() -> int:
+        with TestClient(app) as own:  # separate clients: real concurrent requests to the database
+            code: int = own.post(
+                f"/bills/{bill}/paid", headers=fresh, json={"due_on": TODAY.isoformat()}
+            ).status_code
+            return code
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        codes = list(pool.map(lambda _: pay(), range(4)))
+    assert codes == [200, 200, 200, 200]
+    after = client.get("/runway", headers=fresh).json()["balance_minor"]
+    assert before - after == 4000  # one payment, not four
+
+
+def test_a_second_onboarding_after_skipping_currency_still_adds_pay_and_bill(
+    client: TestClient, fresh: dict[str, str]
+) -> None:
+    assert (
+        client.post("/onboarding", headers=fresh, json={"age_confirmed": True}).status_code == 200
+    )
+    created = _onboard(client, fresh)
+    assert created["income_id"] and created["bill_id"]
+
+
+def test_only_real_due_dates_can_be_marked_paid(client: TestClient, fresh: dict[str, str]) -> None:
+    _onboard(client, fresh)
+    bill = _bill(client, fresh, TODAY)
+    off = TODAY + timedelta(days=3)  # a monthly bill isn't due 3 days after its due date
+    r = client.post(f"/bills/{bill}/paid", headers=fresh, json={"due_on": off.isoformat()})
+    assert r.status_code == 422
+
+
+def test_paying_a_date_before_the_balance_was_given_records_no_payment(
+    client: TestClient, fresh: dict[str, str]
+) -> None:
+    _onboard(client, fresh)  # balance given today
+    old = TODAY - timedelta(days=30)
+    bill = _bill(client, fresh, old)
+    before = client.get("/runway", headers=fresh).json()["balance_minor"]
+    paid = client.post(f"/bills/{bill}/paid", headers=fresh, json={"due_on": old.isoformat()})
+    assert paid.status_code == 200 and paid.json()["transaction_id"] is None
+    assert client.get("/runway", headers=fresh).json()["balance_minor"] == before
+
+
+def test_the_currency_error_does_not_repeat_what_was_typed(
+    client: TestClient, fresh: dict[str, str]
+) -> None:
+    r = client.post(
+        "/onboarding", headers=fresh, json={"age_confirmed": True, "home_currency": "SECRETX"}
+    )
+    assert r.status_code == 422 and "SECRETX" not in r.text

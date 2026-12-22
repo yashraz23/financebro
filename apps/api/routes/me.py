@@ -22,6 +22,7 @@ class Profile(BaseModel):
     income_pattern: str | None
     help_first: str | None
     buffer_minor: int
+    daily_spend_estimate_minor: int | None
     quiet_hours_start: time | None
     quiet_hours_end: time | None
     notify_push: bool
@@ -65,7 +66,8 @@ def read_me(
         db.execute(
             text(
                 "select user_id, country, home_currency, time_zone, income_pattern, help_first,"
-                " buffer_minor, quiet_hours_start, quiet_hours_end, notify_push, notify_email,"
+                " buffer_minor, daily_spend_estimate_minor, quiet_hours_start, quiet_hours_end,"
+                " notify_push, notify_email,"
                 " age_confirmed_at from public.profiles"
             )
         )
