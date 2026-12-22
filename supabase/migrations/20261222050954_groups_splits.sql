@@ -124,6 +124,17 @@ as $$
   );
 $$;
 
+-- Whether a group has any members yet. Needs no access to the groups row, so it also works while
+-- that row is being inserted (INSERT ... RETURNING checks the select policy).
+create function public.group_has_members(gid uuid) returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (select 1 from public.group_members m where m.group_id = gid);
+$$;
+
 -- True only for the creator of a group that has no members yet, so they can add themselves as
 -- its first owner.
 create function public.can_bootstrap_group(gid uuid) returns boolean
@@ -141,18 +152,39 @@ $$;
 
 revoke execute on function public.is_group_member(uuid) from public, anon, service_role;
 revoke execute on function public.is_group_owner(uuid) from public, anon, service_role;
+revoke execute on function public.group_has_members(uuid) from public, anon, service_role;
 revoke execute on function public.can_bootstrap_group(uuid) from public, anon, service_role;
 grant execute on function public.is_group_member(uuid) to authenticated;
 grant execute on function public.is_group_owner(uuid) to authenticated;
+grant execute on function public.group_has_members(uuid) to authenticated;
 grant execute on function public.can_bootstrap_group(uuid) to authenticated;
 
--- groups
+-- A transaction may point only at an expense the caller can see (a group they belong to).
+-- The foreign key alone would accept any expense id: FK checks ignore row-level security.
+alter policy transactions_insert_own on public.transactions
+  with check (
+    (select auth.uid()) = user_id
+    and (expense_id is null or exists (select 1 from public.expenses e where e.id = expense_id))
+  );
+alter policy transactions_update_own on public.transactions
+  using ((select auth.uid()) = user_id)
+  with check (
+    (select auth.uid()) = user_id
+    and (expense_id is null or exists (select 1 from public.expenses e where e.id = expense_id))
+  );
+
+-- groups: created_by can't be changed (only name, kind and simplify_debts are updatable), and the
+-- creator sees the group through created_by only until its first member exists.
 alter table public.groups enable row level security;
 alter table public.groups force row level security;
 revoke all on table public.groups from anon, authenticated, service_role;
-grant select, insert, update, delete on table public.groups to authenticated;
+grant select, insert, delete on table public.groups to authenticated;
+grant update (name, kind, simplify_debts) on table public.groups to authenticated;
 create policy groups_select_member on public.groups for select to authenticated
-  using (public.is_group_member(id) or created_by = (select auth.uid()));
+  using (
+    public.is_group_member(id)
+    or (created_by = (select auth.uid()) and not public.group_has_members(id))
+  );
 create policy groups_insert_self on public.groups for insert to authenticated
   with check (created_by = (select auth.uid()));
 create policy groups_update_owner on public.groups for update to authenticated
@@ -160,16 +192,19 @@ create policy groups_update_owner on public.groups for update to authenticated
 create policy groups_delete_owner on public.groups for delete to authenticated
   using (public.is_group_owner(id));
 
--- group_members
+-- group_members: owners add guests (user_id null) only. Nobody can set or change user_id through
+-- the API: a real person joins by claiming a guest seat with an invite (a SECURITY DEFINER
+-- function in M4), never because an owner typed in their id.
 alter table public.group_members enable row level security;
 alter table public.group_members force row level security;
 revoke all on table public.group_members from anon, authenticated, service_role;
-grant select, insert, update, delete on table public.group_members to authenticated;
+grant select, insert, delete on table public.group_members to authenticated;
+grant update (display_name, position, role) on table public.group_members to authenticated;
 create policy group_members_select_member on public.group_members for select to authenticated
   using (public.is_group_member(group_id));
 create policy group_members_insert_owner on public.group_members for insert to authenticated
   with check (
-    public.is_group_owner(group_id)
+    (public.is_group_owner(group_id) and user_id is null)
     or (
       user_id = (select auth.uid()) and role = 'owner'
       and public.can_bootstrap_group(group_id)

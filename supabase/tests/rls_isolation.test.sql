@@ -28,18 +28,18 @@ insert into auth.users (id, email, raw_app_meta_data, raw_user_meta_data) values
 insert into public.accounts (id, user_id, name, type, currency) values
   ('a0000000-0000-4000-8000-00000000000a', '11111111-1111-4111-8111-111111111111', 'A checking', 'checking', 'USD'),
   ('b0000000-0000-4000-8000-00000000000b', '22222222-2222-4222-8222-222222222222', 'B checking', 'checking', 'USD');
-insert into public.balance_snapshots (user_id, account_id, amount_minor, as_of, source) values
-  ('11111111-1111-4111-8111-111111111111', 'a0000000-0000-4000-8000-00000000000a', 114000, now(), 'manual'),
-  ('22222222-2222-4222-8222-222222222222', 'b0000000-0000-4000-8000-00000000000b', 50000, now(), 'manual');
+insert into public.balance_snapshots (user_id, account_id, amount_minor, currency, as_of, source) values
+  ('11111111-1111-4111-8111-111111111111', 'a0000000-0000-4000-8000-00000000000a', 114000, 'USD', now(), 'manual'),
+  ('22222222-2222-4222-8222-222222222222', 'b0000000-0000-4000-8000-00000000000b', 50000, 'USD', now(), 'manual');
 insert into public.transactions (id, user_id, account_id, amount_minor, currency, kind, merchant, occurred_at, source) values
   ('a1000000-0000-4000-8000-00000000000a', '11111111-1111-4111-8111-111111111111', 'a0000000-0000-4000-8000-00000000000a', -2340, 'USD', 'purchase', 'Corner Grocer', now(), 'manual'),
   ('b1000000-0000-4000-8000-00000000000b', '22222222-2222-4222-8222-222222222222', 'b0000000-0000-4000-8000-00000000000b', -999, 'USD', 'purchase', 'Book Nook', now(), 'manual');
 insert into public.bills (id, user_id, name, amount_minor, currency, type, next_due_on) values
   ('a2000000-0000-4000-8000-00000000000a', '11111111-1111-4111-8111-111111111111', 'Rent', 90000, 'USD', 'housing', current_date + 9),
   ('b2000000-0000-4000-8000-00000000000b', '22222222-2222-4222-8222-222222222222', 'Phone', 3500, 'USD', 'utilities', current_date + 3);
-insert into public.bill_occurrences (user_id, bill_id, due_on, amount_minor) values
-  ('11111111-1111-4111-8111-111111111111', 'a2000000-0000-4000-8000-00000000000a', current_date + 9, 90000),
-  ('22222222-2222-4222-8222-222222222222', 'b2000000-0000-4000-8000-00000000000b', current_date + 3, 3500);
+insert into public.bill_occurrences (user_id, bill_id, due_on, amount_minor, currency) values
+  ('11111111-1111-4111-8111-111111111111', 'a2000000-0000-4000-8000-00000000000a', current_date + 9, 90000, 'USD'),
+  ('22222222-2222-4222-8222-222222222222', 'b2000000-0000-4000-8000-00000000000b', current_date + 3, 3500, 'USD');
 insert into public.incomes (user_id, name, amount_minor, currency, pattern, next_on) values
   ('11111111-1111-4111-8111-111111111111', 'Paycheck', 62000, 'USD', 'regular', current_date + 11),
   ('22222222-2222-4222-8222-222222222222', 'Pension', 180000, 'USD', 'fixed', current_date + 5);
@@ -66,6 +66,11 @@ insert into public.expense_shares (group_id, expense_id, member_id, amount_minor
   ('92000000-0000-4000-8000-000000000002', 'e2000000-0000-4000-8000-000000000002', '9c000000-0000-4000-8000-00000000000c', 4000);
 insert into public.settlements (group_id, created_by, from_member_id, to_member_id, amount_minor, currency, occurred_on) values
   ('91000000-0000-4000-8000-000000000001', '22222222-2222-4222-8222-222222222222', '9b000000-0000-4000-8000-00000000000b', '9a000000-0000-4000-8000-00000000000a', 3000, 'USD', current_date);
+-- G3: created by A, but B is its only member (A left or was removed). A must not see it.
+insert into public.groups (id, created_by, name, kind) values
+  ('93000000-0000-4000-8000-000000000003', '11111111-1111-4111-8111-111111111111', 'B house', 'other');
+insert into public.group_members (group_id, user_id, display_name, position, role) values
+  ('93000000-0000-4000-8000-000000000003', '22222222-2222-4222-8222-222222222222', 'B', 0, 'owner');
 
 -- ===== As user A =====
 set local role authenticated;
@@ -103,6 +108,40 @@ select is(public._test_affected($$ delete from public.expenses where id = 'e2000
 select throws_ok(
   $$ truncate public.transactions $$, '42501', null, 'A cannot TRUNCATE (which would ignore RLS)'
 );
+
+-- Foreign keys can't be used to reach into another group or bind another person.
+select throws_ok(
+  $$ update public.transactions set expense_id = 'e2000000-0000-4000-8000-000000000002'
+     where id = 'a1000000-0000-4000-8000-00000000000a' $$,
+  '42501', null, 'A cannot link their transaction to an expense in C''s group'
+);
+select lives_ok(
+  $$ update public.transactions set expense_id = 'e1000000-0000-4000-8000-000000000001'
+     where id = 'a1000000-0000-4000-8000-00000000000a' $$,
+  'A can link their transaction to an expense in their own group'
+);
+select throws_ok(
+  $$ insert into public.group_members (group_id, user_id, display_name, position)
+     values ('91000000-0000-4000-8000-000000000001', '33333333-3333-4333-8333-333333333333', 'C', 7) $$,
+  '42501', null, 'an owner cannot put another person into their group'
+);
+select throws_ok(
+  $$ update public.group_members set user_id = '33333333-3333-4333-8333-333333333333'
+     where id = '9d000000-0000-4000-8000-00000000000d' $$,
+  '42501', null, 'an owner cannot bind a guest seat to another person'
+);
+select lives_ok(
+  $$ insert into public.group_members (group_id, display_name, position)
+     values ('91000000-0000-4000-8000-000000000001', 'New guest', 8) $$,
+  'an owner can still add a guest'
+);
+select is(public._test_affected($$ update public.group_members set display_name = 'Guest P' where id = '9d000000-0000-4000-8000-00000000000d' $$), 1, 'an owner can still rename a seat');
+select throws_ok(
+  $$ update public.groups set created_by = '33333333-3333-4333-8333-333333333333'
+     where id = '91000000-0000-4000-8000-000000000001' $$,
+  '42501', null, 'nobody can change who created a group'
+);
+select is((select count(*)::int from public.groups where id = '93000000-0000-4000-8000-000000000003'), 0, 'a creator who is not a member does not see the group');
 
 -- ===== As user B (member of A's group) =====
 reset role;

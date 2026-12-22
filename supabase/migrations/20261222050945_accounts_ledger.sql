@@ -32,9 +32,12 @@ create table public.balance_snapshots (
   created_at timestamptz not null default now(),
   account_id uuid not null,
   amount_minor bigint not null,
+  -- Must match the account's currency, so a snapshot can never lose its currency.
+  currency text not null check (currency ~ '^[A-Z]{3}$'),
   as_of timestamptz not null,
   source text not null check (source in ('manual', 'onboarding', 'screenshot', 'import', 'demo')),
-  foreign key (account_id, user_id) references public.accounts (id, user_id) on delete cascade
+  foreign key (account_id, user_id, currency)
+    references public.accounts (id, user_id, currency) on delete cascade
 );
 
 create index balance_snapshots_account_idx on public.balance_snapshots (account_id, as_of desc);

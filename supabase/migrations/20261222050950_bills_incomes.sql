@@ -26,6 +26,7 @@ create table public.bills (
   card_account_id uuid,
   archived_at timestamptz,
   unique (id, user_id),
+  unique (id, user_id, currency),
   foreign key (account_id, user_id)
     references public.accounts (id, user_id) on delete set null (account_id),
   foreign key (card_account_id, user_id)
@@ -41,10 +42,13 @@ create table public.bill_occurrences (
   bill_id uuid not null,
   due_on date not null,
   amount_minor bigint check (amount_minor >= 0),
+  -- Must match the bill's currency (composite FK), so the bill's currency can't drift away.
+  currency text not null check (currency ~ '^[A-Z]{3}$'),
   status text not null default 'due' check (status in ('due', 'paid', 'skipped')),
   paid_transaction_id uuid,
   unique (bill_id, due_on),
-  foreign key (bill_id, user_id) references public.bills (id, user_id) on delete cascade,
+  foreign key (bill_id, user_id, currency)
+    references public.bills (id, user_id, currency) on delete cascade,
   foreign key (paid_transaction_id, user_id)
     references public.transactions (id, user_id) on delete set null (paid_transaction_id)
 );
