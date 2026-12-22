@@ -1,28 +1,11 @@
+import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { ApiError, apiGet, type Account, type Profile } from "@/lib/api";
-import { brand } from "@/lib/brand";
 import { getSignedIn } from "@/lib/supabase/server";
 
-// Milestone 0 home: proves login -> API -> database (row-level security) end to end.
-// The Runway replaces this screen in M2.
-export default function Home() {
-  return (
-    <main className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-6 px-4 py-8">
-      <header className="flex items-center justify-between gap-4">
-        <h1 className="text-2xl font-bold">{brand.name}</h1>
-        <form action="/auth/signout" method="post">
-          <button type="submit" className="underline underline-offset-4">
-            Sign out
-          </button>
-        </form>
-      </header>
-      <Suspense fallback={<p role="status">Loading your accounts...</p>}>
-        <SignedInHome />
-      </Suspense>
-    </main>
-  );
-}
+export const metadata: Metadata = { title: "More" };
 
 const TYPE_LABEL: Record<Account["type"], string> = {
   checking: "Checking",
@@ -32,10 +15,27 @@ const TYPE_LABEL: Record<Account["type"], string> = {
   loan: "Loan",
 };
 
-async function SignedInHome() {
+export default function MorePage() {
+  return (
+    <main className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 py-8">
+      <h1 className="text-2xl font-bold">More</h1>
+      <nav aria-label="More" className="grid gap-2 sm:grid-cols-2">
+        <Link href="/add" className="rounded-md bg-card px-4 py-3 font-bold">Add spending or income</Link>
+        <Link href="/bills" className="rounded-md bg-card px-4 py-3 font-bold">Bills</Link>
+        <span className="rounded-md bg-card px-4 py-3 opacity-70">Taxes (milestone 7)</span>
+        <span className="rounded-md bg-card px-4 py-3 opacity-70">Risk checks (milestone 7)</span>
+        <span className="rounded-md bg-card px-4 py-3 opacity-70">Goals and memory (milestone 6)</span>
+      </nav>
+      <Suspense fallback={<p role="status">Loading your accounts...</p>}>
+        <Accounts />
+      </Suspense>
+    </main>
+  );
+}
+
+async function Accounts() {
   const session = await getSignedIn();
   if (!session) redirect("/login");
-
   let profile: Profile;
   let accounts: Account[];
   try {
@@ -44,17 +44,10 @@ async function SignedInHome() {
       apiGet<Account[]>("/accounts", session.accessToken),
     ]);
   } catch (error) {
-    const message = error instanceof ApiError ? error.message : "Something went wrong.";
-    return (
-      <section role="alert" className="rounded-md border-2 border-trouble p-4">
-        <h2 className="font-bold">Couldn&apos;t load your accounts</h2>
-        <p>{message}</p>
-      </section>
-    );
+    return <p role="alert">{error instanceof ApiError ? error.message : "Something went wrong."}</p>;
   }
-
   return (
-    <section aria-labelledby="accounts-heading" className="flex flex-col gap-4">
+    <section aria-labelledby="accounts-heading" className="flex flex-col gap-3">
       <p>
         Signed in as <strong data-testid="signed-in-email">{profile.email ?? session.email}</strong>
         {profile.home_currency ? ` · ${profile.home_currency}` : ""}
@@ -64,7 +57,7 @@ async function SignedInHome() {
         Your accounts
       </h2>
       {accounts.length === 0 ? (
-        <p>No accounts yet. Adding accounts arrives with the Runway in the next milestone.</p>
+        <p>No accounts yet. <Link href="/welcome" className="underline underline-offset-4">Add your balance</Link></p>
       ) : (
         <ul className="flex flex-col gap-2" data-testid="accounts">
           {accounts.map((account) => (
@@ -77,6 +70,11 @@ async function SignedInHome() {
           ))}
         </ul>
       )}
+      <form action="/auth/signout" method="post">
+        <button type="submit" className="rounded-md border-2 border-current px-4 py-2 font-bold">
+          Sign out
+        </button>
+      </form>
     </section>
   );
 }

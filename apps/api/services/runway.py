@@ -119,7 +119,17 @@ def build_runway(inputs: RunwayInputs, extra: tuple[int, date] | None = None) ->
     ]
     with_balance = [a for a in cash if a.id in snapshots]
     cash_balance = sum(balance(snapshots[a.id], inputs.transactions) for a in with_balance)
-    updated_at = min((snapshots[a.id].as_of for a in with_balance), default=None)
+
+    # Freshness: the newest thing we know (a snapshot or a later transaction) across the cash
+    # accounts. A quiet account (no recent spending) is not stale, so this is the newest, not the oldest.
+    def _fresh(account_id: str) -> datetime:
+        latest = snapshots[account_id].as_of
+        for t in inputs.transactions:
+            if t.account_id == account_id and t.occurred_at > latest:
+                latest = t.occurred_at
+        return latest
+
+    updated_at = max((_fresh(a.id) for a in with_balance), default=None)
 
     # Everyday spending per local day, in the home currency only (cash and card accounts).
     money_accounts = {a.id: Account(a.id, a.type, a.currency) for a in inputs.accounts}

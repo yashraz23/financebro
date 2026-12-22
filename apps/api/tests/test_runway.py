@@ -202,3 +202,10 @@ def test_a_new_user_with_only_an_estimate_gets_a_rough_runway() -> None:
 def test_a_what_if_outside_the_35_days_is_refused() -> None:
     with pytest.raises(ValueError):
         build_runway(demo_inputs("maya"), extra=(40000, ANCHOR + timedelta(days=40)))
+
+
+def test_balance_freshness_is_the_newest_data_not_the_old_snapshot() -> None:
+    r = build_runway(demo_inputs("maya"))
+    # The opening snapshot is 90 days old, but transactions run up to yesterday.
+    updated = datetime.fromisoformat(r["balance_updated_at"]).date()
+    assert (ANCHOR - updated).days <= 2

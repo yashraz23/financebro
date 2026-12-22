@@ -46,6 +46,31 @@ body {
   font-family: var(--font-b612), system-ui, sans-serif;
 }
 
+/* SPEC §8 signature moment 4: the sky behind the Runway follows the forecast. */
+.weather {
+  transition: background 700ms ease;
+}
+.weather-clear {
+  background: linear-gradient(180deg, #cfe6f3 0%, var(--background) 55%);
+}
+.weather-hazy {
+  background: linear-gradient(180deg, #e8e1c8 0%, var(--background) 55%);
+}
+.weather-stormy {
+  background: linear-gradient(180deg, #a9b2b8 0%, var(--background) 60%);
+}
+@media (prefers-color-scheme: dark) {
+  .weather-clear {
+    background: linear-gradient(180deg, #24435a 0%, var(--background) 55%);
+  }
+  .weather-hazy {
+    background: linear-gradient(180deg, #4a4430 0%, var(--background) 55%);
+  }
+  .weather-stormy {
+    background: linear-gradient(180deg, #3a2a2d 0%, var(--background) 60%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
