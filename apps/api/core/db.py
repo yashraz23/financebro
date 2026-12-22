@@ -27,7 +27,12 @@ from core.config import get_settings
 def get_engine() -> Engine:
     # echo stays off: SQL logs would contain amounts and merchants (SPEC §9).
     return create_engine(
-        get_settings().database_url, pool_pre_ping=True, pool_size=5, max_overflow=5, echo=False
+        get_settings().database_url,
+        pool_pre_ping=True,
+        pool_size=5,
+        max_overflow=5,
+        echo=False,
+        hide_parameters=True,
     )
 
 

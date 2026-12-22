@@ -45,3 +45,12 @@ def test_routes_never_touch_the_secret_key_or_open_connections() -> None:
         ):
             offenders.append(path.name)
     assert not offenders, f"routes must use core.db.get_user_db only: {offenders}"
+
+
+def test_database_errors_never_carry_user_values() -> None:
+    from core.admin_db import get_admin_engine
+    from core.db import get_engine
+
+    # SQLAlchemy puts bound parameters (amounts, merchants) in error text unless told not to.
+    assert get_engine().hide_parameters is True
+    assert get_admin_engine().hide_parameters is True

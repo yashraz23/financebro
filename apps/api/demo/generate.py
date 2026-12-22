@@ -500,11 +500,11 @@ def _maya(b: _Builder) -> None:
         checking,
         usd,
         [
-            _Spend("Corner Grocer", "groceries", 900, 3400, 0.30),
-            _Spend("Bean There Cafe", "coffee", 350, 650, 0.35),
-            _Spend("Metro Transit", "transport", 250, 250, 0.40),
-            _Spend("Noodle Nook", "eating out", 1100, 1800, 0.12),
-            _Spend("PageTurner Books", "books", 800, 2400, 0.03),
+            _Spend("Corner Grocer", "groceries", 1200, 3800, 0.45),
+            _Spend("Bean There Cafe", "coffee", 350, 650, 0.45),
+            _Spend("Metro Transit", "transport", 250, 250, 0.50),
+            _Spend("Noodle Nook", "eating out", 1100, 1800, 0.15),
+            _Spend("PageTurner Books", "books", 800, 2400, 0.04),
         ],
         days,
     )
@@ -546,7 +546,7 @@ def _maya(b: _Builder) -> None:
     _ = sam
 
     b.opening_snapshot(checking, 114000)  # about $1,140 today, as on the SPEC §8 board
-    b.opening_snapshot(cash, 2500)
+    b.opening_snapshot(cash, 0)  # spent at the market; the Runway shows about $1,140 in total
 
 
 def _card_cycle_payments(

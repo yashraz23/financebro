@@ -295,6 +295,10 @@
         "confirmation": {
           "subject": "Confirm your email address",
           "content_path": "./supabase/templates/confirmation.html"
+        },
+        "magic_link": {
+          "subject": "Your sign-in code",
+          "content_path": "./supabase/templates/magic_link.html"
         }
       },
 

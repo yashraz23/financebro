@@ -205,3 +205,85 @@ while these gaps existed, so each now has a regression test (`tests/money/test_r
 Refuted, and why: floats passed where `int` is annotated (mypy --strict stops these at the
 boundary, and stored amounts are bigint), and duplicate bill refs in direct `forecast()` calls
 (refs are the caller's keys; `money.plan` always makes them unique).
+A follow-up fix check re-ran all 8 original scenarios: all fixed. It found two small gaps in
+rule parsing, now closed: yearly `MM-DD` and `anchor_date` must be exact ASCII `MM-DD` /
+`YYYY-MM-DD` strings (no trailing newline, other digits, or compact/week ISO forms). One known
+limit: a partial refund must be recorded as its own expense (as the contract says). Reusing the
+purchase's expense id takes off the whole share, so the layer that writes refunds (M3/M4) must
+enforce it.
+
+**D-015 · 2026-12-22 · §6, §7.0, §7.4, §8, §11 (M2)**: The Runway.
+- `/runway` reads the caller's rows through RLS (`services/runway.py`) and computes everything
+  with `money/`; the web app only formats and positions numbers (the what-if line too).
+- Bill payments are left out of everyday spending by their `bill_occurrences.paid_transaction_id`
+  link: bills are already on the line. Without this, Maya's spend read $52/day, not ~$22.
+- Bills paid from a savings or other non-cash account stay off the cash line and are listed
+  ("paid from another account"): savings never rescue or burden the line (SPEC §7.4). Rosa's
+  estimated tax is paid from her Tax set-aside.
+- Cash accounts and items in a currency other than the home currency are listed, not converted.
+  FX rates (an `fx_rates` table plus a fetch job) come later; the money core already converts
+  exactly.
+- "Updated N days ago" = the newest data across cash accounts (a snapshot or a later transaction).
+  A quiet account isn't stale.
+- With under 14 days of history the forecast uses `profiles.daily_spend_estimate_minor` (new
+  migration) and is labelled rough; with no estimate it says so instead of guessing.
+- Onboarding needs only the 18+ answer; everything else is skippable. With no currency, nothing
+  with money in it is created (SPEC §2 rule 8).
+- Entries for now/today use the database clock (the clock balance snapshots use), so an entry
+  always lands after a same-day correction; host and Docker clocks drifted in testing.
+- Status badges: the word plus an outline and marker in the status color, on the board's own
+  background. Trouble red as a text background on asphalt is under WCAG AA, so color is the accent,
+  never the carrier.
+- The chart draws at its container's real width (no letterboxing on a 390px phone) and only a
+  what-if animates. On phones the board puts amounts under names, and a test fails if any page
+  scrolls sideways at 390px for any demo person.
+- Demo data: Maya ends with $0 cash and ~$22/day spending so her Runway reads like the SPEC §8
+  board end to end.
+- Deployment is prepared but not executed (`apps/api/Dockerfile`, `render.yaml`,
+  `docs/DEPLOY.md`): creating the hosted Supabase, Render and Vercel projects needs Yash's
+  accounts, and the API image runs with access logs off. `demo.seed` reaches a hosted project only
+  when `DEMO_SEED_REMOTE_HOST` names its exact host, and never touches a hosted `api_user` password.
+
+**D-016 · 2026-12-22 · §6, §7.0, §7.3, §7.4, §8, §9, §11 (M2 review)**: Fixes from the end-of-M2
+review (spec-reviewer and rls-auditor, each finding reproduced by a verifier; 12 confirmed, 4
+refuted or duplicates):
+- **Bills move on when paid.** Marking the current due date paid advances `next_due_on` to the next
+  unpaid date, and records the payment as a transaction (on the bill's account, else the first cash
+  account in its currency) linked by `paid_transaction_id`. The balance drops, and the payment never
+  counts as everyday spending. Before, repeats piled up as overdue on day 1 within a month.
+  `record_payment: false` is there for payments already in the ledger.
+- **Spending history starts with the first purchase or refund**, not with a balance snapshot.
+  Before, the onboarding balance counted as history, so after 14 days the estimate was silently
+  dropped for $0/day.
+- Balances can be negative in onboarding and corrections (overdrawn users). The wizard names any
+  amount it can't read instead of dropping it.
+- Running onboarding again never adds a second paycheck or bill. The rough-forecast note edits the
+  estimate in place (`PATCH /me`). Editing income comes later.
+- Status messages name the first day each line dips (`money.forecast.first_day_below`), not the low
+  point. "Updated N days ago" uses the user's own calendar date. The chart labels zero in the user's
+  currency.
+- Offline and failed actions show a designed message (`lib/run-action.ts`); `error.tsx` and
+  `global-error.tsx` catch the rest.
+- Reads to the API time out after 8 s, and 502-504 count as "waking up", so a sleeping free API
+  shows "Waking up, about a minute" rather than a long spinner or an error.
+- The 6-digit email code sign-in from D-004 is in (`CodeLogin`; branded code email generated from
+  brand.json).
+- Custom radio choices show a visible keyboard focus outline.
+- User-entered dates have ranges (due dates within the last year or next five years; transactions
+  within the last year). Text fields refuse control characters. SQL errors never include bound
+  parameters (`hide_parameters=True`), so merchants and amounts can't reach logs (SPEC §9).
+Refuted: currency digits differing between Intl and the API's table (no M2 path offers those
+currencies), skipped income pattern not counting typed income (intentional per §7.4), and card bill
+amounts (no M2 path creates card accounts).
+A follow-up fix check confirmed all 12 fixes, and found regressions in them, now closed:
+- A recorded bill payment is marked `excluded_from_spend` and is linked, so it never starts
+  spending history (it had brought back the dropped-estimate bug).
+- Mark-paid locks the bill row (`for update`), so concurrent calls record one payment, not four.
+- Only a real due date (the stored next date or a date on the bill's rule) can be marked paid. A
+  date before the account's latest balance snapshot records no payment, because the balance the
+  user gave already includes it.
+- Onboarding adds a paycheck or bill only if none exists yet (a first run that skipped the
+  currency created none).
+- Balance fields accept one leading minus and use a text keypad (the iPhone decimal keypad has no
+  minus key). Validation messages reach the user in plain words, and the currency error no longer
+  repeats what was typed. The bills page says whether a payment was recorded.

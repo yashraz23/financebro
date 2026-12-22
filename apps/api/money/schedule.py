@@ -37,7 +37,9 @@ def _month_index(d: date) -> int:
     return d.year * 12 + d.month - 1
 
 
-_MONTH_DAY = re.compile(r"^(\d{2})-(\d{2})$")
+# ASCII digits only, whole string (no trailing newline): exactly the stored JSON shapes.
+_MONTH_DAY = re.compile(r"([0-9]{2})-([0-9]{2})")
+_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 def _whole(value: object, what: str) -> int:
@@ -66,7 +68,7 @@ def parse_rule(obj: Mapping[str, Any] | None) -> RepeatRule | None:
         if interval < 1:
             raise ScheduleError("interval must be at least 1")
         anchor_text = obj.get("anchor_date")
-        if not isinstance(anchor_text, str):
+        if not isinstance(anchor_text, str) or not _ISO_DATE.fullmatch(anchor_text):
             raise ScheduleError(f"anchor_date must be a YYYY-MM-DD string, got {anchor_text!r}")
         try:
             anchor = date.fromisoformat(anchor_text)
@@ -83,7 +85,7 @@ def parse_rule(obj: Mapping[str, Any] | None) -> RepeatRule | None:
     if freq == "yearly":
         pairs = []
         for md in _items(obj.get("dates"), "dates"):
-            match = _MONTH_DAY.match(md) if isinstance(md, str) else None
+            match = _MONTH_DAY.fullmatch(md) if isinstance(md, str) else None
             if match is None:
                 raise ScheduleError(f"yearly dates must be 'MM-DD' strings, got {md!r}")
             month, day = int(match[1]), int(match[2])

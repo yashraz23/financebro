@@ -317,3 +317,13 @@ def test_applying_proposals_is_idempotent(ids: list[str], repeat: int) -> None:
     if proposals:
         again = apply(state, proposals[repeat % len(proposals)])
         assert again == state
+
+
+def test_first_day_below_is_the_first_dip_not_the_low_point() -> None:
+    from money.forecast import first_day_below
+
+    line = [500, 100, -50, 200, -400, -900]
+    assert first_day_below(line, 0) == 2  # the low point is day 5
+    assert first_day_below(line, 150) == 1
+    assert first_day_below([10, 0, 5], 0) is None  # exactly 0 is not below
+    assert first_day_below([-1], 0) == 0
