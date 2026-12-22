@@ -101,12 +101,15 @@ class OpenRouter:
         messages: list[dict[str, Any]],
         schema: dict[str, Any] | None = None,
         timeout: float = 45.0,
+        model: str | None = None,
     ) -> Reply:
+        """`model` overrides the role's model (the evaluation compares candidates with it)."""
         cfg = role_config(role)
-        if not self._key or not cfg.model:
+        chosen = model or cfg.model
+        if not self._key or not chosen:
             return Reply(content=None, usage=None, error="reader_unavailable")
         request: dict[str, Any] = {
-            "model": cfg.model,
+            "model": chosen,
             "messages": messages,
             "max_tokens": cfg.max_tokens,
             "provider": cfg.provider,
@@ -137,9 +140,9 @@ class OpenRouter:
             return Reply(content=None, usage=None, error="reader_failed")
         if not isinstance(body, dict):
             return Reply(content=None, usage=None, error="reader_failed")
-        usage = _usage(cfg.model, body)
+        usage = _usage(chosen, body)
         if usage is None and response.status_code == 200:
-            usage = Usage(cfg.model, None, 0, 0, UNKNOWN_COST_MICRO_USD)
+            usage = Usage(chosen, None, 0, 0, UNKNOWN_COST_MICRO_USD)
         if response.status_code != 200 or "error" in body:
             return Reply(content=None, usage=usage, error="reader_failed")
         try:

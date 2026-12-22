@@ -64,9 +64,10 @@ def parse_reply(content: str) -> ScreenshotResult | None:
 
 
 class OpenRouterReader:
-    def __init__(self, client: OpenRouter) -> None:
+    def __init__(self, client: OpenRouter, model: str | None = None) -> None:
         self._client = client
-        self.model = role_config("reader").model or ""
+        self._override = model
+        self.model = model or role_config("reader").model or ""
 
     def read(self, jpeg: bytes, width: int, height: int, today: date) -> ReadOutcome:
         reply = self._client.chat(
@@ -76,6 +77,7 @@ class OpenRouterReader:
                 {"role": "user", "content": user_message(jpeg, today)},
             ],
             schema=RESPONSE_SCHEMA,
+            model=self._override,
         )
         model = reply.usage.model if reply.usage else self.model
         if reply.error is not None or reply.content is None:

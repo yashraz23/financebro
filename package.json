@@ -13,7 +13,8 @@
     "brand:rename-check": "node scripts/brand-rename-check.mjs",
     "supabase": "supabase",
     "db:reset": "supabase db reset",
-    "db:test": "supabase test db"
+    "db:test": "supabase test db",
+    "eval:screens": "node evals/screenshots/render.mjs"
   },
   "devDependencies": {
     "concurrently": "10.1.0",
