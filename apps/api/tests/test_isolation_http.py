@@ -32,6 +32,7 @@ class User:
     email: str
     token: str
     account_id: str
+    bill_id: str
 
 
 def _admin_headers() -> dict[str, str]:
@@ -58,6 +59,14 @@ def _make_user(label: str) -> User:
             ),
             {"u": user_id, "n": f"{label} checking"},
         ).scalar_one()
+        bill_id = conn.execute(
+            text(
+                "insert into public.bills"
+                " (user_id, name, amount_minor, currency, type, next_due_on)"
+                " values (:u, :n, 5000, 'USD', 'other', current_date + 5) returning id"
+            ),
+            {"u": user_id, "n": f"{label} bill"},
+        ).scalar_one()
     token = httpx.post(
         f"{s.supabase_url}/auth/v1/token?grant_type=password",
         headers={"apikey": s.supabase_secret_key},
@@ -65,7 +74,7 @@ def _make_user(label: str) -> User:
         timeout=10,
     )
     token.raise_for_status()
-    return User(user_id, email, token.json()["access_token"], str(account_id))
+    return User(user_id, email, token.json()["access_token"], str(account_id), str(bill_id))
 
 
 @pytest.fixture(scope="module")
@@ -108,7 +117,19 @@ def _api_routes() -> list[tuple[str, str]]:
 # id is isolation-tested. A route whose parameter is missing here fails the test below.
 OTHER_USERS_ID: dict[str, Callable[[User], str]] = {
     "account_id": lambda u: u.account_id,
+    "bill_id": lambda u: u.bill_id,
 }
+
+# A valid body for every id route that takes one, so the test proves 404 (not just a 422).
+SAMPLE_BODIES: dict[tuple[str, str], dict[str, object]] = {
+    ("POST", "/bills/{bill_id}/paid"): {"due_on": "2027-01-01"},
+    ("POST", "/accounts/{account_id}/balance"): {"amount_minor": 1},
+}
+
+
+def _takes_body(method: str, path: str) -> bool:
+    op = app.openapi()["paths"][path][method.lower()]
+    return "requestBody" in op
 
 
 def test_me_returns_only_the_caller(client: TestClient, users: tuple[User, User]) -> None:
@@ -135,9 +156,12 @@ def test_every_id_route_hides_other_users_records(
         params = re.findall(r"{(\w+)}", path)
         missing = [p for p in params if p not in OTHER_USERS_ID]
         assert not missing, f"add {missing} to OTHER_USERS_ID so {path} is isolation-tested"
+        if _takes_body(method, path):
+            assert (method, path) in SAMPLE_BODIES, f"add a sample body for {method} {path}"
+        body = SAMPLE_BODIES.get((method, path))
         for me, other in ((a, b), (b, a)):
             theirs = path.format(**{p: OTHER_USERS_ID[p](other) for p in params})
-            r = client.request(method, theirs, headers=_auth(me))
+            r = client.request(method, theirs, headers=_auth(me), json=body)
             assert r.status_code == 404, f"{method} {theirs} as another user gave {r.status_code}"
             if method == "GET":
                 mine = path.format(**{p: OTHER_USERS_ID[p](me) for p in params})
