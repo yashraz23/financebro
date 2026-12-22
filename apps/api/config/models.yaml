@@ -1,0 +1,28 @@
+# Role -> model map (SPEC §4 Models). Swapping a model is a one-line change here.
+# Placeholder in milestone 0: nothing calls a model until M3. Values checked 2026-12-21; recheck
+# prices and zero-data-retention providers before use.
+#
+# Every OpenRouter request sends provider: {zdr: true, data_collection: deny}. Web search is not
+# covered by that, so personal details never go into a search query.
+provider:
+  zdr: true
+  data_collection: deny
+
+roles:
+  coach:
+    model: qwen/qwen3.8-27b
+    max_tokens: 4000
+    reasoning: { effort: none }   # default effort xhigh eats the budget and returns blank answers
+  reader:
+    # google/gemini-3.1-flash-lite has no strict-ZDR provider (Vertex "safety retention" only).
+    # Decide in M3 by score on the screenshot set (docs/DECISIONS.md).
+    model: null
+    reasoning: { effort: none }
+  writer:
+    model: qwen/qwen3.8-27b
+    max_tokens: 1000
+    reasoning: { effort: none }
+  judge:
+    model: openai/gpt-oss-120b    # reasoning is mandatory for this model; "none" is rejected
+    max_tokens: 4000
+    reasoning: { effort: low }

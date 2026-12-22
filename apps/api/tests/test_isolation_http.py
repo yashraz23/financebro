@@ -1,0 +1,181 @@
+"""HTTP-level isolation: two fresh users with real Supabase tokens (SPEC §12 M0, §9).
+
+Needs the local stack (`pnpm dev`, or `pnpm exec supabase start` + `node scripts/env.mjs`).
+Each run creates its own users and deletes them afterwards, so tests never share state.
+"""
+
+import re
+import uuid
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import ProgrammingError
+
+from core.admin_db import get_admin_engine
+from core.auth import get_verifier
+from core.config import get_settings
+from core.db import user_session
+from main import app
+
+pytestmark = pytest.mark.db
+
+PASSWORD = "Isolation-test-1"
+
+
+@dataclass(frozen=True)
+class User:
+    id: str
+    email: str
+    token: str
+    account_id: str
+
+
+def _admin_headers() -> dict[str, str]:
+    key = get_settings().supabase_secret_key
+    return {"apikey": key, "Authorization": f"Bearer {key}"}
+
+
+def _make_user(label: str) -> User:
+    s = get_settings()
+    email = f"iso-{label}-{uuid.uuid4().hex[:10]}@example.test"
+    created = httpx.post(
+        f"{s.supabase_url}/auth/v1/admin/users",
+        headers=_admin_headers(),
+        json={"email": email, "password": PASSWORD, "email_confirm": True},
+        timeout=10,
+    )
+    created.raise_for_status()
+    user_id = created.json()["id"]
+    with get_admin_engine().begin() as conn:
+        account_id = conn.execute(
+            text(
+                "insert into public.accounts (user_id, name, type, currency)"
+                " values (:u, :n, 'checking', 'USD') returning id"
+            ),
+            {"u": user_id, "n": f"{label} checking"},
+        ).scalar_one()
+    token = httpx.post(
+        f"{s.supabase_url}/auth/v1/token?grant_type=password",
+        headers={"apikey": s.supabase_secret_key},
+        json={"email": email, "password": PASSWORD},
+        timeout=10,
+    )
+    token.raise_for_status()
+    return User(user_id, email, token.json()["access_token"], str(account_id))
+
+
+@pytest.fixture(scope="module")
+def users() -> Iterator[tuple[User, User]]:
+    assert get_settings().supabase_secret_key, "run `node scripts/env.mjs` to write apps/api/.env"
+    a, b = _make_user("a"), _make_user("b")
+    yield a, b
+    for u in (a, b):
+        httpx.delete(
+            f"{get_settings().supabase_url}/auth/v1/admin/users/{u.id}",
+            headers=_admin_headers(),
+            timeout=10,
+        )
+
+
+@pytest.fixture(scope="module")
+def client() -> Iterator[TestClient]:
+    with TestClient(app) as c:
+        yield c
+
+
+def _auth(u: User) -> dict[str, str]:
+    return {"Authorization": f"Bearer {u.token}"}
+
+
+def _api_routes() -> list[tuple[str, str]]:
+    """Every documented route and method, read from the OpenAPI schema (FastAPI 0.168 nests
+    included routers, so app.routes no longer lists them flat)."""
+    paths: dict[str, dict[str, object]] = app.openapi()["paths"]
+    return sorted(
+        (path, method.upper())
+        for path, ops in paths.items()
+        if path != "/health"
+        for method in ops
+        if method in {"get", "post", "put", "patch", "delete"}
+    )
+
+
+# Every path parameter must say how to find "the other user's" record, so each new route with an
+# id is isolation-tested. A route whose parameter is missing here fails the test below.
+OTHER_USERS_ID: dict[str, Callable[[User], str]] = {
+    "account_id": lambda u: u.account_id,
+}
+
+
+def test_me_returns_only_the_caller(client: TestClient, users: tuple[User, User]) -> None:
+    for u in users:
+        r = client.get("/me", headers=_auth(u))
+        assert r.status_code == 200
+        assert r.json()["user_id"] == u.id
+        assert r.json()["email"] == u.email
+
+
+def test_accounts_lists_only_the_callers(client: TestClient, users: tuple[User, User]) -> None:
+    for u in users:
+        ids = [acc["id"] for acc in client.get("/accounts", headers=_auth(u)).json()]
+        assert ids == [u.account_id]
+
+
+def test_every_id_route_hides_other_users_records(
+    client: TestClient, users: tuple[User, User]
+) -> None:
+    a, b = users
+    id_routes = [(p, m) for p, m in _api_routes() if "{" in p]
+    assert id_routes, "expected at least one route with an id in its path"
+    for path, method in id_routes:
+        params = re.findall(r"{(\w+)}", path)
+        missing = [p for p in params if p not in OTHER_USERS_ID]
+        assert not missing, f"add {missing} to OTHER_USERS_ID so {path} is isolation-tested"
+        for me, other in ((a, b), (b, a)):
+            theirs = path.format(**{p: OTHER_USERS_ID[p](other) for p in params})
+            r = client.request(method, theirs, headers=_auth(me))
+            assert r.status_code == 404, f"{method} {theirs} as another user gave {r.status_code}"
+            if method == "GET":
+                mine = path.format(**{p: OTHER_USERS_ID[p](me) for p in params})
+                assert client.get(mine, headers=_auth(me)).status_code == 200
+
+
+def test_every_route_needs_a_login(client: TestClient) -> None:
+    for path, method in _api_routes():
+        url = re.sub(r"{\w+}", str(uuid.uuid4()), path)
+        assert client.request(method, url).status_code == 401, f"{method} {path} without login"
+
+
+def test_pooled_connection_keeps_no_login_between_requests(users: tuple[User, User]) -> None:
+    a, b = users
+    verifier = get_verifier()
+    engine = create_engine(get_settings().database_url, pool_size=1, max_overflow=0)
+    try:
+        for u in (a, b, a):
+            with user_session(verifier.verify(u.token), engine) as s:
+                assert str(s.execute(text("select auth.uid()")).scalar_one()) == u.id
+                assert s.execute(text("select count(*) from public.accounts")).scalar_one() == 1
+        with engine.connect() as conn:  # the same single pooled connection, outside user_session
+            role, claims = conn.execute(
+                text(
+                    "select current_user::text,"
+                    " coalesce(current_setting('request.jwt.claims', true), '')"
+                )
+            ).one()
+        assert role == "api_user"
+        assert claims == ""
+    finally:
+        engine.dispose()
+
+
+def test_forgetting_the_role_switch_fails_closed() -> None:
+    engine = create_engine(get_settings().database_url, pool_size=1, max_overflow=0)
+    try:
+        with engine.connect() as conn, pytest.raises(ProgrammingError, match="permission denied"):
+            conn.execute(text("select * from public.accounts"))
+    finally:
+        engine.dispose()
