@@ -5,6 +5,7 @@ of month, clamped to the last day of shorter months, and never drift: Jan 31 -> 
 Dates are not moved for weekends in v1.
 """
 
+import re
 from calendar import monthrange
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -36,39 +37,62 @@ def _month_index(d: date) -> int:
     return d.year * 12 + d.month - 1
 
 
+_MONTH_DAY = re.compile(r"^(\d{2})-(\d{2})$")
+
+
+def _whole(value: object, what: str) -> int:
+    """A real int (not bool, float or str); stored JSON is untyped, so check at runtime."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ScheduleError(f"{what} must be a whole number, got {value!r}")
+    return value
+
+
+def _items(value: object, what: str) -> list[object]:
+    if not isinstance(value, (list, tuple)) or not value:
+        raise ScheduleError(f"{what} must be a non-empty list, got {value!r}")
+    return list(value)
+
+
 def parse_rule(obj: Mapping[str, Any] | None) -> RepeatRule | None:
-    """Read a stored repeat_rule. None means a one-time item."""
+    """Read a stored repeat_rule. None means a one-time item. Anything malformed is refused."""
     if obj is None:
         return None
+    if not isinstance(obj, Mapping):
+        raise ScheduleError(f"a repeat rule must be an object, got {obj!r}")
     freq = obj.get("freq")
-    try:
-        if freq in ("weekly", "biweekly", "monthly"):
-            interval = int(obj.get("interval", 1))
-            if interval < 1:
-                raise ScheduleError("interval must be at least 1")
-            return RepeatRule(
-                freq=freq, interval=interval, anchor=date.fromisoformat(obj["anchor_date"])
-            )
-        if freq == "semimonthly":
-            days = tuple(int(d) for d in obj["days"])
-            if not days or any(d < 1 or d > LAST_DAY for d in days):
-                raise ScheduleError("semimonthly days must be between 1 and 31")
-            return RepeatRule(freq="semimonthly", days=tuple(sorted(set(days))))
-        if freq == "yearly":
-            pairs = []
-            for md in obj["dates"]:
-                month, day = (int(p) for p in str(md).split("-"))
-                _clamped(2000, month, day)  # validates month 1-12 and day within a leap year
-                if day < 1:
-                    raise ScheduleError(f"bad day in {md!r}")
-                pairs.append((month, day))
-            if not pairs:
-                raise ScheduleError("yearly needs at least one date")
-            return RepeatRule(freq="yearly", month_days=tuple(sorted(set(pairs))))
-    except (KeyError, TypeError, ValueError) as exc:
-        if isinstance(exc, ScheduleError):
-            raise
-        raise ScheduleError(f"can't read repeat rule {dict(obj)!r}: {exc}") from None
+
+    if freq in ("weekly", "biweekly", "monthly"):
+        interval = _whole(obj.get("interval", 1), "interval")
+        if interval < 1:
+            raise ScheduleError("interval must be at least 1")
+        anchor_text = obj.get("anchor_date")
+        if not isinstance(anchor_text, str):
+            raise ScheduleError(f"anchor_date must be a YYYY-MM-DD string, got {anchor_text!r}")
+        try:
+            anchor = date.fromisoformat(anchor_text)
+        except ValueError:
+            raise ScheduleError(f"anchor_date {anchor_text!r} is not a date") from None
+        return RepeatRule(freq=freq, interval=interval, anchor=anchor)
+
+    if freq == "semimonthly":
+        days = [_whole(d, "semimonthly day") for d in _items(obj.get("days"), "days")]
+        if any(d < 1 or d > LAST_DAY for d in days):
+            raise ScheduleError("semimonthly days must be between 1 and 31")
+        return RepeatRule(freq="semimonthly", days=tuple(sorted(set(days))))
+
+    if freq == "yearly":
+        pairs = []
+        for md in _items(obj.get("dates"), "dates"):
+            match = _MONTH_DAY.match(md) if isinstance(md, str) else None
+            if match is None:
+                raise ScheduleError(f"yearly dates must be 'MM-DD' strings, got {md!r}")
+            month, day = int(match[1]), int(match[2])
+            # 2000 is a leap year, so 02-29 is allowed; 04-31 and 02-30 are not.
+            if not (1 <= month <= 12 and 1 <= day <= monthrange(2000, month)[1]):
+                raise ScheduleError(f"{md!r} is not a day of the year")
+            pairs.append((month, day))
+        return RepeatRule(freq="yearly", month_days=tuple(sorted(set(pairs))))
+
     raise ScheduleError(f"unknown repeat frequency {freq!r}")
 
 

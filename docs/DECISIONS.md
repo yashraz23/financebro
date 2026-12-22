@@ -183,3 +183,25 @@ implementation. Settled while building it:
 - Card bill amount: statement, else planned payment, else what's owed (marked as an estimate).
 - Maya's tuition is due on day 26 (after the second paycheck), so her demo Runway matches the
   SPEC §8 board; a test runs her demo data through `money.plan` and `money.forecast`.
+
+**D-014 · 2026-12-22 · §7.2, §7.4 (M1 review)**: Fixes from the end-of-M1 review
+(money-auditor, spec-reviewer and an edge-case hunter probing with real calls; a verifier
+reproduced each finding; 8 confirmed, 12 refuted or duplicates). Both earlier suites passed
+while these gaps existed, so each now has a regression test (`tests/money/test_regressions.py`):
+- `plan`: a repeating bill with several unpaid past-due dates put only one on day 1, which made
+  the forecast too optimistic. Every unpaid date through today now goes on day 1.
+- `plan`: a regular income stored with a rule but no next date was dropped. It is now placed from
+  its rule; with no amount it is reported.
+- `forecast.what_if`: the purchase was added as a bill, which shortened earlier bills' windows and
+  could improve their status. It now moves the lines only.
+- `ledger`: a refund on a shared expense counted in full; it now takes off only the user's share.
+  `spending_total` refuses mixed currencies and transactions whose currency differs from their
+  account.
+- `fx`: arithmetic is exact integer math. It used Python's ambient decimal precision (28 digits by
+  default, or whatever a caller set), which could round long rates wrongly. Same-currency
+  conversion now also checks that the code is known.
+- `schedule`: malformed stored rules (string days, float or bool intervals, 04-31, non-mapping
+  input) are refused instead of misread.
+Refuted, and why: floats passed where `int` is annotated (mypy --strict stops these at the
+boundary, and stored amounts are bigint), and duplicate bill refs in direct `forecast()` calls
+(refs are the caller's keys; `money.plan` always makes them unique).

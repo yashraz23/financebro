@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 DEFAULT_DAYS = 35
-WHAT_IF_REF = "what_if"
 
 
 class Status(StrEnum):
@@ -102,6 +101,21 @@ def forecast(
     days: int = DEFAULT_DAYS,
 ) -> Forecast:
     """Expected and cautious balance lines, the overall status and each bill's status."""
+    return _forecast(balance, bills, incomes, daily_spend, cautious_daily_spend, buffer, days)
+
+
+def _forecast(
+    balance: int,
+    bills: Sequence[Bill],
+    incomes: Sequence[Income],
+    daily_spend: int,
+    cautious_daily_spend: int,
+    buffer: int,
+    days: int,
+    extra: tuple[int, int] | None = None,
+) -> Forecast:
+    """`extra` = (day, amount) of a what-if purchase: it lowers both lines from that day but is
+    not a bill, so it never shortens another bill's window and gets no bill_status entry."""
     _validate(bills, incomes, daily_spend, cautious_daily_spend, buffer, days)
 
     reliable = [i for i in incomes if i.reliable]
@@ -110,6 +124,11 @@ def forecast(
         moves[b.day] -= b.amount_minor
     for i in reliable:
         moves[i.day] += i.amount_minor
+    if extra is not None:
+        extra_day, extra_amount = extra
+        if not 1 <= extra_day <= days:
+            raise ValueError(f"the what-if purchase is on day {extra_day}, outside 1..{days}")
+        moves[extra_day] -= extra_amount
 
     expected = _line(balance, daily_spend, moves)
     cautious = _line(balance, cautious_daily_spend, moves)
@@ -148,13 +167,22 @@ def what_if(
     extra_day: int,
     days: int = DEFAULT_DAYS,
 ) -> tuple[Forecast, Forecast]:
-    """(before, after) adding one extra purchase, e.g. "$400 flight on March 3" (SPEC §7.5)."""
+    """(before, after) adding one extra purchase, e.g. "$400 flight on March 3" (SPEC §7.5).
+
+    The purchase lowers both lines by `extra_minor` from `extra_day` on. It is not a bill, so a
+    bill's status can only stay the same or get worse, never better."""
     if extra_minor < 0:
         raise ValueError("the extra purchase must be a positive amount")
     before = forecast(balance, bills, incomes, daily_spend, cautious_daily_spend, buffer, days)
-    extra = Bill(day=extra_day, amount_minor=extra_minor, ref=WHAT_IF_REF)
-    after = forecast(
-        balance, [*bills, extra], incomes, daily_spend, cautious_daily_spend, buffer, days
+    after = _forecast(
+        balance,
+        bills,
+        incomes,
+        daily_spend,
+        cautious_daily_spend,
+        buffer,
+        days,
+        extra=(extra_day, extra_minor),
     )
     return before, after
 
