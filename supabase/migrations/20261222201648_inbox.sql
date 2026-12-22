@@ -62,9 +62,10 @@ create table public.llm_usage (
   created_at timestamptz not null default now(),
   role text not null check (role in ('coach', 'reader', 'writer', 'judge')),
   model text not null check (length(model) between 1 and 100),
-  input_tokens integer not null default 0 check (input_tokens >= 0),
-  output_tokens integer not null default 0 check (output_tokens >= 0),
-  cost_micro_usd bigint not null default 0 check (cost_micro_usd >= 0),
+  input_tokens integer not null default 0 check (input_tokens between 0 and 10000000),
+  output_tokens integer not null default 0 check (output_tokens between 0 and 10000000),
+  -- At most $1 a call: no single row, however it got there, can trip the app-wide cap.
+  cost_micro_usd bigint not null default 0 check (cost_micro_usd between 0 and 1000000),
   ok boolean not null default true,
   provider text check (length(provider) <= 100),  -- which endpoint OpenRouter actually used
   upload_id uuid,
@@ -83,6 +84,13 @@ alter table public.proposals add constraint proposals_upload_fk
   on delete set null (upload_id);
 create index proposals_upload_idx on public.proposals (upload_id) where upload_id is not null;
 
+-- Proposals: a lane can only create pending ones (status and applied_at take their defaults), and
+-- applying one changes only its status, applied_at and payload.
+revoke insert, update on table public.proposals from authenticated;
+grant insert (kind, payload, payload_version, reason, source_lane, dedupe_key, upload_id)
+  on table public.proposals to authenticated;
+grant update (status, applied_at, payload) on table public.proposals to authenticated;
+
 -- Apply-once in the database too (SPEC §2 rule 3): a finished proposal can't be reopened or
 -- edited, so even a bug in application code can't apply it a second time.
 create function public.proposals_finished_are_final() returns trigger
@@ -94,8 +102,11 @@ begin
 end;
 $$;
 
+-- Only the columns that make up the decision: a foreign key setting upload_id to null when an
+-- upload goes (account deletion) must still work on finished proposals.
 create trigger proposals_finished_are_final
-  before update on public.proposals
+  before update of status, kind, payload, payload_version, reason, source_lane, dedupe_key,
+    applied_at, user_id on public.proposals
   for each row when (old.status <> 'pending')
   execute function public.proposals_finished_are_final();
 
@@ -104,8 +115,11 @@ create trigger proposals_finished_are_final
 alter table public.uploads enable row level security;
 alter table public.uploads force row level security;
 revoke all on table public.uploads from anon, authenticated, service_role;
--- No delete (account deletion cascades) and no update of the fingerprint, size or deadline.
-grant select, insert on table public.uploads to authenticated;
+-- Inserts name only what the API sends; created_at, delete_after, status and the rest always take
+-- their defaults. No delete (account deletion cascades) and no update of the fingerprint, size or
+-- deadline.
+grant select on table public.uploads to authenticated;
+grant insert (image_sha256, width, height, byte_size) on table public.uploads to authenticated;
 grant update (status, error_code, reader_model, dropped, declined_count, request_count,
   image_deleted_at) on table public.uploads to authenticated;
 create policy uploads_select_own on public.uploads for select to authenticated
@@ -118,7 +132,8 @@ create policy uploads_update_own on public.uploads for update to authenticated
 alter table public.upload_images enable row level security;
 alter table public.upload_images force row level security;
 revoke all on table public.upload_images from anon, authenticated, service_role;
-grant select, insert, delete on table public.upload_images to authenticated;
+grant select, delete on table public.upload_images to authenticated;
+grant insert (upload_id, bytes) on table public.upload_images to authenticated;
 create policy upload_images_select_own on public.upload_images for select to authenticated
   using ((select auth.uid()) = user_id);
 create policy upload_images_insert_own on public.upload_images for insert to authenticated
@@ -129,7 +144,9 @@ create policy upload_images_delete_own on public.upload_images for delete to aut
 alter table public.llm_usage enable row level security;
 alter table public.llm_usage force row level security;
 revoke all on table public.llm_usage from anon, authenticated, service_role;
-grant select, insert on table public.llm_usage to authenticated;
+grant select on table public.llm_usage to authenticated;
+grant insert (role, model, provider, input_tokens, output_tokens, cost_micro_usd, ok, upload_id)
+  on table public.llm_usage to authenticated;
 create policy llm_usage_select_own on public.llm_usage for select to authenticated
   using ((select auth.uid()) = user_id);
 create policy llm_usage_insert_own on public.llm_usage for insert to authenticated
@@ -183,16 +200,19 @@ begin
   set status = 'failed', error_code = 'reader_timeout'
   where status = 'reading' and created_at < now() - interval '5 minutes';
 
+  -- Up to 10 minutes early, so that with a run every 5 minutes no image outlives its 24 hours.
   delete from public.upload_images i
   using public.uploads u
   where u.id = i.upload_id
-    and (u.delete_after <= now() or u.status in ('failed', 'not_financial', 'done'));
+    and (u.delete_after <= now() + interval '10 minutes'
+      or u.status in ('failed', 'not_financial', 'done'));
   get diagnostics removed = row_count;
 
   update public.uploads
   set image_deleted_at = now()
   where image_deleted_at is null
-    and (delete_after <= now() or status in ('failed', 'not_financial', 'done'));
+    and (delete_after <= now() + interval '10 minutes'
+      or status in ('failed', 'not_financial', 'done'));
 
   return removed;
 end;
@@ -203,11 +223,11 @@ revoke execute on function public.sweep_upload_images() from public, anon, authe
 create extension if not exists pg_cron with schema pg_catalog;
 grant usage on schema cron to postgres;
 
--- Every 10 minutes, so no image outlives its 24 hours by more than 10 minutes. Scheduling by name
--- replaces any earlier job with the same name, so a reset or re-run never doubles it.
-select cron.schedule('sweep-upload-images', '*/10 * * * *', 'select public.sweep_upload_images()');
+-- Every 5 minutes. Scheduling by name replaces any earlier job with the same name, so a reset or
+-- re-run never doubles it.
+select cron.schedule('sweep-upload-images', '*/5 * * * *', 'select public.sweep_upload_images()');
 
--- pg_cron keeps a row per run forever (144 a day from the sweep alone); keep a week.
+-- pg_cron keeps a row per run forever (288 a day from the sweep alone); keep a week.
 select cron.schedule(
   'cron-history-cleanup', '17 3 * * *',
   $$delete from cron.job_run_details where end_time < now() - interval '7 days'$$

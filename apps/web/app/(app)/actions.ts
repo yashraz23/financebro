@@ -48,9 +48,16 @@ export async function addBill(input: {
 
 export type PaidResult = { status: string; next_due_on: string; transaction_id: string | null };
 
-export async function markBillPaid(billId: string, dueOn: string): Promise<ActionResult<PaidResult>> {
+export async function markBillPaid(
+  billId: string,
+  dueOn: string,
+  recordPayment = true, // false when the payment is already in the ledger (typed or from a screenshot)
+): Promise<ActionResult<PaidResult>> {
   const result = await withSession((token) =>
-    apiPost<PaidResult>(`/bills/${encodeURIComponent(billId)}/paid`, token, { due_on: dueOn }),
+    apiPost<PaidResult>(`/bills/${encodeURIComponent(billId)}/paid`, token, {
+      due_on: dueOn,
+      record_payment: recordPayment,
+    }),
   );
   if (result.ok) refresh();
   return result;
@@ -99,6 +106,7 @@ export type ConfirmInput = {
   merchant?: string;
   occurred_on?: string;
   replace_hold_id?: string;
+  pays_bill_id?: string;
 };
 
 export async function confirmProposal(

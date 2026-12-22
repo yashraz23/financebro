@@ -15,7 +15,8 @@ from sqlalchemy.orm import Session
 
 from core.db import UserDb
 from money.currency import UnknownCurrencyError, minor_unit_exponent
-from money.schedule import ScheduleError, occurrences, parse_rule
+from money.schedule import ScheduleError, parse_rule
+from services.bills import BillError, pay_bill
 
 router = APIRouter(tags=["entries"])
 MAX_MINOR = 10**13
@@ -372,125 +373,10 @@ class MarkPaid(BaseModel):
 @router.post("/bills/{bill_id}/paid")
 def mark_bill_paid(bill_id: UUID, body: MarkPaid, db: UserDb) -> dict[str, Any]:
     """Mark one due date paid, record the payment, and move the bill to its next unpaid date."""
-    bill = (
-        db.execute(
-            text(
-                "select name, type, amount_minor, currency, next_due_on, repeat_rule, account_id"
-                " from public.bills where id = :id and archived_at is null"
-                # Lock the bill: concurrent mark-paid calls for it run one after another, so the
-                # "already paid" check below can't be raced into recording two payments.
-                " for update"
-            ),
-            {"id": bill_id},
-        )
-        .mappings()
-        .one_or_none()
-    )
-    if bill is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Bill not found.")
     try:
-        rule = parse_rule(bill["repeat_rule"])
-    except ScheduleError:
-        rule = None
-    on_schedule = body.due_on == bill["next_due_on"] or (
-        rule is not None and body.due_on in occurrences(rule, body.due_on, body.due_on)
-    )
-    if not on_schedule:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, "That isn't one of this bill's due dates."
-        )
-    already_paid = db.execute(
-        text("select status from public.bill_occurrences where bill_id = :b and due_on = :due"),
-        {"b": bill_id, "due": body.due_on},
-    ).scalar_one_or_none()
-
-    txn_id = None
-    if body.record_payment and bill["amount_minor"] and already_paid != "paid":
-        account_id = (
-            bill["account_id"]
-            or db.execute(
-                text(
-                    "select id from public.accounts where type in ('checking', 'cash')"
-                    " and currency = :cur and archived_at is null order by created_at limit 1"
-                ),
-                {"cur": bill["currency"]},
-            ).scalar_one_or_none()
-        )
-        # A due date before the account's latest balance snapshot is already reflected in that
-        # balance (the user typed it after paying), so recording it again would count it twice.
-        snapshot_at = (
-            db.execute(
-                text("select max(as_of) from public.balance_snapshots where account_id = :a"),
-                {"a": account_id},
-            ).scalar_one_or_none()
-            if account_id is not None
-            else None
-        )
-        already_in_balance = snapshot_at is not None and body.due_on < snapshot_at.date()
-        if account_id is not None and not already_in_balance:
-            txn_id = db.execute(
-                text(
-                    "insert into public.transactions (account_id, amount_minor, currency, kind,"
-                    " merchant, category, occurred_at, source, excluded_from_spend)"
-                    " values (:a, :amt, :cur, 'purchase', :m, :c, now(), 'manual', true)"
-                    " returning id"
-                ),
-                {
-                    "a": account_id,
-                    "amt": -bill["amount_minor"],
-                    "cur": bill["currency"],
-                    "m": bill["name"],
-                    "c": bill["type"],
-                },
-            ).scalar_one()
-
-    db.execute(
-        text(
-            "insert into public.bill_occurrences"
-            " (bill_id, due_on, amount_minor, currency, status, paid_transaction_id)"
-            " values (:b, :due, :amt, :cur, 'paid', :txn)"
-            " on conflict (bill_id, due_on) do update set status = 'paid',"
-            " paid_transaction_id = coalesce(excluded.paid_transaction_id,"
-            " public.bill_occurrences.paid_transaction_id)"
-        ),
-        {
-            "b": bill_id,
-            "due": body.due_on,
-            "amt": bill["amount_minor"],
-            "cur": bill["currency"],
-            "txn": txn_id,
-        },
-    )
-
-    # Paying the current due date moves the bill to its next unpaid date, so later repeats don't
-    # pile up as overdue. A one-time bill stays on its date (now paid, so it leaves the line).
-    next_due = bill["next_due_on"]
-    if rule is not None and body.due_on == bill["next_due_on"]:
-        settled = {
-            r[0]
-            for r in db.execute(
-                text(
-                    "select due_on from public.bill_occurrences"
-                    " where bill_id = :b and status in ('paid', 'skipped')"
-                ),
-                {"b": bill_id},
-            )
-        }
-        candidates = occurrences(
-            rule, body.due_on + timedelta(days=1), body.due_on + timedelta(days=400)
-        )
-        upcoming = [d for d in candidates if d not in settled]
-        if upcoming:
-            next_due = upcoming[0]
-            db.execute(
-                text("update public.bills set next_due_on = :next where id = :id"),
-                {"next": next_due, "id": bill_id},
-            )
-    return {
-        "status": "paid",
-        "next_due_on": next_due.isoformat(),
-        "transaction_id": str(txn_id) if txn_id else None,
-    }
+        return pay_bill(db, bill_id, body.due_on, record_payment=body.record_payment)
+    except BillError as error:
+        raise HTTPException(error.status, error.message) from None
 
 
 @router.delete("/bills/{bill_id}", status_code=status.HTTP_204_NO_CONTENT)

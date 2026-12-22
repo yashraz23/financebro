@@ -154,6 +154,7 @@ export type ProposalKind = "purchase" | "refund" | "transfer_in" | "transfer_out
 export type Seen = {
   id: string;
   source: "transaction" | "proposal";
+  account_id: string | null;
   amount_minor: number;
   currency: string;
   merchant: string | null;
@@ -175,6 +176,14 @@ export type InboxProposal = {
   account_id: string | null;
   duplicates: Seen[];
   replaces_hold: Seen | null;
+  pays_bill: {
+    id: string;
+    name: string;
+    due_on: string;
+    amount_minor: number | null;
+    currency: string;
+    preselect: boolean;
+  } | null;
 };
 
 export type InboxUpload = {

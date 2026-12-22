@@ -131,7 +131,10 @@ class OpenRouter:
                 timeout=timeout,
             )
         except httpx.TimeoutException:
-            return Reply(content=None, usage=None, error="reader_timeout")
+            # The provider may still have done (and billed) the work: count it, so timeouts can't
+            # make reads free or slip past the allowance and the cap.
+            billed = Usage(chosen, None, 0, 0, UNKNOWN_COST_MICRO_USD)
+            return Reply(content=None, usage=billed, error="reader_timeout")
         except httpx.HTTPError:
             return Reply(content=None, usage=None, error="reader_failed")
         try:

@@ -202,8 +202,37 @@ def test_card_and_account_numbers_are_never_stored() -> None:
     assert p["merchant"] == "CORNER CAFE •••• 1234"
 
 
+@pytest.mark.parametrize(
+    "spaced",
+    [
+        "4111\u00a01111\u00a01111\u00a01234",  # no-break spaces
+        "4111\u20091111\u202f1111 1234",  # thin and narrow spaces
+        "4111  1111  1111  1234",
+        "4111 - 1111 - 1111 - 1234",
+        "4111.1111.1111.1234",
+        "4111/1111/1111/1234",
+    ],
+)
+def test_card_numbers_hidden_by_unusual_spacing_are_still_redacted(spaced: str) -> None:
+    assert clean_text(f"Skyline {spaced}", 120) == "Skyline •••• 1234"
+    assert one(read(merchant=f"Skyline {spaced}"))["merchant"] == "Skyline •••• 1234"
+
+
+def test_amounts_survive_redaction() -> None:
+    for amount in ("1.234.567,89 €", "₹1,23,45,678.00", "1.234.567.890,12", "$1,234,567,890.12"):
+        assert clean_text(amount, 64) == amount
+
+
+def test_a_plus_sign_on_money_out_is_flagged() -> None:
+    assert "kind" in one(read(amount_text="+$5.00"))["unsure_about"]
+    assert "kind" in one(read(amount_text="$5.00 CR"))["unsure_about"]
+    assert "kind" not in one(read(amount_text="-$5.00"))["unsure_about"]
+
+
 def test_model_text_is_cleaned_before_storing() -> None:
-    assert clean_text("Cafe\x00\x1b[31m", 120) == "Cafe[31m"
+    assert (
+        clean_text("Cafe\x00\x1b[31m", 120) == "Cafe [31m"
+    )  # control characters become spaces, so they can't split a number
     assert clean_text("x" * 300, 120) == "x" * 120
     assert clean_text("   ", 120) is None
 

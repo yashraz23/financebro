@@ -134,7 +134,9 @@ def test_timeout_is_reader_timeout() -> None:
         raise httpx.ReadTimeout("slow", request=request)
 
     reader, _ = reader_with(slow)
-    assert reader.read(JPEG, 390, 844, TODAY).error == "reader_timeout"
+    outcome = reader.read(JPEG, 390, 844, TODAY)
+    assert outcome.error == "reader_timeout"
+    assert outcome.usage is not None and outcome.usage.cost_micro_usd == UNKNOWN_COST_MICRO_USD
 
 
 def test_no_key_means_no_call() -> None:

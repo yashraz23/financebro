@@ -5,6 +5,9 @@ and refused past 10 MB, so nothing is parsed as multipart, no file name is ever 
 is spooled to a temporary file on disk.
 """
 
+import threading
+import time
+from collections import defaultdict, deque
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -13,6 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from core.auth import Claims, current_user
+from core.config import get_settings
 from core.db import UserDb
 from pipelines.inbox.image import MAX_BYTES, ImageRejected, clean_image
 from pipelines.inbox.interpret import CATEGORIES
@@ -27,6 +31,23 @@ Category = Literal[CATEGORIES]  # type: ignore[valid-type]
 
 def _refuse(error: service.InboxError) -> HTTPException:
     return HTTPException(error.status, error.message)
+
+
+# A cheap per-user limit checked before the body is even read, so a flood of uploads (even of the
+# same image, which the database limit never sees) can't keep the server decoding. One process.
+_recent: defaultdict[str, deque[float]] = defaultdict(deque)
+_recent_lock = threading.Lock()
+
+
+def _too_fast(user: str, per_minute: int, now: float) -> bool:
+    with _recent_lock:
+        times = _recent[user]
+        while times and now - times[0] > 60:
+            times.popleft()
+        if len(times) >= per_minute:
+            return True
+        times.append(now)
+        return False
 
 
 async def _read_body(request: Request) -> bytes:
@@ -54,13 +75,18 @@ async def upload(
         raise HTTPException(
             status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Send a PNG, JPEG or WebP image."
         )
+    if _too_fast(str(claims.user_id), get_settings().uploads_per_minute, time.monotonic()):
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "That's a lot of screenshots at once. Wait a minute and try again.",
+        )
     data = await _read_body(request)
 
     def work() -> dict[str, Any]:
         try:
             image = clean_image(data)
         except ImageRejected as rejected:
-            code = 413 if rejected.code == "too_large" else 422
+            code = {"too_large": 413, "busy": 503}.get(rejected.code, 422)
             raise HTTPException(code, str(rejected)) from None
         try:
             return service.upload(claims, image, get_reader(), force)
@@ -104,6 +130,7 @@ class Confirm(BaseModel):
     category: Category | None = None
     occurred_on: SpentDate | None = None
     replace_hold_id: UUID | None = None
+    pays_bill_id: UUID | None = None  # this payment is that bill's current due date
 
 
 @router.post("/proposals/{proposal_id}/confirm")
@@ -112,10 +139,13 @@ def confirm(proposal_id: UUID, body: Confirm, db: UserDb) -> dict[str, Any]:
         account_id=body.account_id,
         kind=body.kind,
         amount_minor=body.amount_minor,
-        merchant=body.merchant.strip() or None if body.merchant is not None else None,
+        merchant=(body.merchant or "").strip() or None,
         category=body.category,
         occurred_on=body.occurred_on,
         replace_hold_id=body.replace_hold_id,
+        pays_bill_id=body.pays_bill_id,
+        # Sent but empty means the user cleared it: store nothing, not the reader's text.
+        merchant_set="merchant" in body.model_fields_set,
     )
     try:
         return service.confirm(db, proposal_id, edits)

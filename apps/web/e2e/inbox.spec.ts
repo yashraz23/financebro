@@ -186,8 +186,12 @@ test("Android's share sheet hands the screenshot to the inbox and keeps nothing"
   }, bytes);
   expect(landed).toContain("/inbox?share=1");
   await page.goto("/inbox?share=1");
+  // Nothing is read until the user taps: any website could post an image to the share target.
+  await expect(page.getByRole("img", { name: "The screenshot you shared" })).toBeVisible();
+  expect(await page.evaluate(() => caches.has("share-target"))).toBe(false); // taken off the device
+  expect((await (await request.get(`${API}/inbox`, { headers: { Authorization: `Bearer ${me.token}` } })).json()).uploads).toEqual([]);
+  await page.getByRole("button", { name: "Read this screenshot" }).click();
   await expect(page.getByRole("button", { name: "Add $12.00 refund" })).toBeVisible({ timeout: 30_000 });
-  expect(await page.evaluate(() => caches.has("share-target"))).toBe(false); // read once, then gone
 });
 
 test("a share that missed the service worker explains itself", async ({ page, request }, info) => {

@@ -1,16 +1,19 @@
 """Screenshot intake: check, clean and fingerprint an uploaded image (SPEC §7.1 step 1).
 
-- Only PNG, JPEG and WebP, at most 10 MB and 16 megapixels (checked from the header, before
-  decoding, so a decompression bomb is refused without being expanded). The browser already
-  scales screenshots to 12 MP; tall scrolling screenshots keep their full width.
-- The pixels are copied into a fresh image and saved as JPEG, so nothing from the original file
-  survives: no EXIF (location, device), no XMP, no ICC profile, no PNG text chunks.
-- The fingerprint is a SHA-256 of the cleaned pixels, so the same screenshot sent twice is
-  recognised ("already added") whatever container it arrived in.
+- Only PNG, JPEG and WebP, at most 10 MB and 12 megapixels (checked from the header, before
+  decoding, so a decompression bomb is refused without being expanded). The browser scales
+  screenshots to 12 MP before sending; tall scrolling screenshots keep their full width.
+- Only one image is decoded at a time in this process (a 12 MP image needs well over 100 MB
+  while it is converted, and the free server has 512 MB); others wait briefly, then get "busy".
+- The decoded pixels are saved as a new JPEG with every piece of metadata dropped: no EXIF
+  (location, device), XMP, ICC profile, comment or PNG text survives.
+- The fingerprint is a SHA-256 of that cleaned JPEG. The encoder is deterministic, so the same
+  pixels give the same fingerprint whatever container they arrived in ("already added").
 """
 
 import hashlib
 import io
+import threading
 import warnings
 from dataclasses import dataclass
 from typing import Literal
@@ -18,18 +21,21 @@ from typing import Literal
 from PIL import Image, ImageOps
 
 MAX_BYTES = 10 * 1024 * 1024
-MAX_PIXELS = 16_000_000  # decoded RGB ~48 MB: safe on a 512 MB server
+MAX_PIXELS = 12_000_000
 JPEG_QUALITY = 92
+BUSY_WAIT_SECONDS = 20.0
+_DECODING = threading.BoundedSemaphore(1)
 
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS  # Pillow's own guard as a backstop to the header check
 
-RejectCode = Literal["too_large", "unsupported_type", "too_many_pixels", "not_an_image"]
+RejectCode = Literal["too_large", "unsupported_type", "too_many_pixels", "not_an_image", "busy"]
 
 MESSAGES: dict[RejectCode, str] = {
     "too_large": "That image is over 10 MB. Try a screenshot instead of a photo.",
     "unsupported_type": "That file isn't a PNG, JPEG or WebP image.",
     "too_many_pixels": "That image is too big to read. Try a screenshot instead.",
     "not_an_image": "That file couldn't be opened as an image.",
+    "busy": "Lots of screenshots are being read right now. Try again in a moment.",
 }
 
 
@@ -59,6 +65,15 @@ def sniff(data: bytes) -> Literal["PNG", "JPEG", "WEBP"] | None:
 
 
 def clean_image(data: bytes) -> CleanImage:
+    if not _DECODING.acquire(timeout=BUSY_WAIT_SECONDS):
+        raise ImageRejected("busy")
+    try:
+        return _clean(data)
+    finally:
+        _DECODING.release()
+
+
+def _clean(data: bytes) -> CleanImage:
     if len(data) > MAX_BYTES:
         raise ImageRejected("too_large")
     kind = sniff(data)
@@ -83,13 +98,12 @@ def clean_image(data: bytes) -> CleanImage:
     except (OSError, SyntaxError, ValueError, EOFError, Warning):
         raise ImageRejected("not_an_image") from None
 
-    fresh = Image.new("RGB", rgb.size, "white")
-    fresh.paste(rgb)  # a new image carries no metadata from the original
-    digest = hashlib.sha256(f"{fresh.width}x{fresh.height}:".encode() + fresh.tobytes())
+    rgb.info = {}  # nothing from the original file's metadata can be written back out
     out = io.BytesIO()
     # comment=b"": Pillow copies a source JPEG's COM marker unless told not to.
-    fresh.save(out, format="JPEG", quality=JPEG_QUALITY, subsampling=0, comment=b"")
-    return CleanImage(out.getvalue(), fresh.width, fresh.height, digest.hexdigest())
+    rgb.save(out, format="JPEG", quality=JPEG_QUALITY, subsampling=0, comment=b"")
+    jpeg = out.getvalue()
+    return CleanImage(jpeg, rgb.width, rgb.height, hashlib.sha256(jpeg).hexdigest())
 
 
 def _flatten(image: Image.Image) -> Image.Image:

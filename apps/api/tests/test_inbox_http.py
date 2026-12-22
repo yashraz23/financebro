@@ -522,3 +522,210 @@ def test_accounts_can_be_added(client: TestClient, person: Person) -> None:
         ).status_code
         == 422
     )
+
+
+# ---- Fixes from the end-of-M3 review -------------------------------------------------------
+
+
+def _admin_insert_txn(p: Person, account: str, minor: int, merchant: str, days_ago: int) -> str:
+    with get_admin_engine().begin() as conn:
+        found = conn.execute(
+            text(
+                "insert into public.transactions (user_id, account_id, amount_minor, currency,"
+                " kind, merchant, occurred_at, source)"
+                " values (:u, :a, :m, 'USD', 'purchase', :mer, :at, 'manual') returning id"
+            ),
+            {
+                "u": p.id,
+                "a": account,
+                "m": minor,
+                "mer": merchant,
+                "at": datetime.now(UTC) - timedelta(days=days_ago),
+            },
+        ).scalar_one()
+    return str(found)
+
+
+def test_a_hold_on_a_card_is_settled_on_the_card(
+    client: TestClient, person: Person, use_reader: Any
+) -> None:
+    card = client.post(
+        "/accounts",
+        headers=person.auth,
+        json={"name": "Visa", "type": "credit_card", "currency": "USD"},
+    ).json()["id"]
+    use_reader(
+        StubReader(
+            {
+                "is_financial": True,
+                "transactions": [txn("pending_hold", "$175.00", merchant="Harborview Hotel")],
+            }
+        )
+    )
+    send(client, person, png(70))
+    (hold_p,) = only_upload(client, person)["proposals"]
+    hold_id = client.post(
+        f"/proposals/{hold_p['id']}/confirm", headers=person.auth, json={"account_id": card}
+    ).json()["transaction_id"]
+    use_reader(
+        StubReader(
+            {
+                "is_financial": True,
+                "transactions": [txn("purchase", "$175.00", merchant="Harborview Hotel")],
+            }
+        )
+    )
+    send(client, person, png(71))
+    final = next(u for u in inbox(client, person)["uploads"] if u["proposals"])["proposals"][0]
+    assert final["replaces_hold"]["account_id"] == card  # so the card can switch to it
+    url = f"/proposals/{final['id']}/confirm"
+    wrong = client.post(
+        url, headers=person.auth, json={"account_id": person.usd, "replace_hold_id": hold_id}
+    )
+    assert wrong.status_code == 422 and "Visa" in wrong.json()["detail"]
+    ok = client.post(
+        url, headers=person.auth, json={"account_id": card, "replace_hold_id": hold_id}
+    )
+    assert ok.status_code == 200 and ok.json()["transaction_id"] == hold_id
+
+
+def test_an_old_purchase_is_still_flagged_as_a_duplicate(
+    client: TestClient, person: Person, use_reader: Any
+) -> None:
+    old = _admin_insert_txn(person, person.usd, -6418, MERCHANT, 40)
+    when = (datetime.now(UTC) - timedelta(days=40)).date().isoformat()
+    use_reader(
+        StubReader(
+            {"is_financial": True, "transactions": [txn("purchase", "$64.18", occurred_at=when)]}
+        )
+    )
+    send(client, person, png(72))
+    (p,) = only_upload(client, person)["proposals"]
+    assert [d["id"] for d in p["duplicates"]] == [old]
+
+
+def test_a_foreign_receipt_already_added_is_flagged_in_its_own_currency(
+    client: TestClient, person: Person, use_reader: Any
+) -> None:
+    receipt = {
+        "is_financial": True,
+        "transactions": [txn("purchase", "23,40 €", currency="EUR", merchant="Cafe Lumiere")],
+    }
+    use_reader(StubReader(receipt, receipt))
+    send(client, person, png(73))
+    (first,) = only_upload(client, person)["proposals"]
+    client.post(
+        f"/proposals/{first['id']}/confirm",
+        headers=person.auth,
+        json={"account_id": person.usd, "amount_minor": 2510},
+    )
+    send(client, person, png(74))
+    second = next(u for u in inbox(client, person)["uploads"] if u["proposals"])["proposals"][0]
+    assert second["duplicates"] and second["duplicates"][0]["currency"] == "EUR"
+
+
+def test_a_screenshot_of_a_bill_payment_pays_the_bill_once(
+    client: TestClient, person: Person, use_reader: Any
+) -> None:
+    due = (TODAY + timedelta(days=3)).isoformat()
+    bill = client.post(
+        "/bills",
+        headers=person.auth,
+        json={
+            "name": "Rent",
+            "amount_minor": 90000,
+            "due_on": due,
+            "repeat": "monthly",
+            "type": "housing",
+        },
+    )
+    assert bill.status_code == 201, bill.text
+    bill_id = bill.json()["id"]
+    use_reader(
+        StubReader(
+            {
+                "is_financial": True,
+                "transactions": [txn("transfer_out", "-$900.00", merchant="Rent payment")],
+            }
+        )
+    )
+    send(client, person, png(75))
+    (p,) = only_upload(client, person)["proposals"]
+    assert p["pays_bill"]["id"] == bill_id and p["pays_bill"]["preselect"] is True
+    ok = client.post(
+        f"/proposals/{p['id']}/confirm",
+        headers=person.auth,
+        json={"account_id": person.usd, "pays_bill_id": bill_id},
+    )
+    assert ok.status_code == 200, ok.text
+    with get_admin_engine().connect() as conn:
+        excluded = conn.execute(
+            text("select excluded_from_spend from public.transactions where id = :t"),
+            {"t": ok.json()["transaction_id"]},
+        ).scalar_one()
+        linked = conn.execute(
+            text(
+                "select paid_transaction_id from public.bill_occurrences"
+                " where bill_id = :b and due_on = :d and status = 'paid'"
+            ),
+            {"b": bill_id, "d": due},
+        ).scalar_one()
+    assert excluded is True and str(linked) == ok.json()["transaction_id"]
+    bills = client.get("/bills", headers=person.auth).json()
+    assert next(b for b in bills if b["id"] == bill_id)["next_due_on"] > due  # moved on
+    # Marking that same due date paid again records nothing more.
+    again = client.post(f"/bills/{bill_id}/paid", headers=person.auth, json={"due_on": due})
+    assert again.status_code == 200 and again.json()["transaction_id"] is None
+    assert [t["amount_minor"] for t in transactions(client, person)] == [-90000]
+
+
+def test_clearing_the_merchant_stores_none_of_the_readers_text(
+    client: TestClient, person: Person, use_reader: Any
+) -> None:
+    use_reader(
+        StubReader(
+            {"is_financial": True, "transactions": [txn("purchase", "$9.00", merchant="Odd Text")]}
+        )
+    )
+    send(client, person, png(76))
+    (p,) = only_upload(client, person)["proposals"]
+    client.post(
+        f"/proposals/{p['id']}/confirm",
+        headers=person.auth,
+        json={"account_id": person.usd, "merchant": ""},
+    )
+    assert transactions(client, person)[0]["merchant"] is None
+
+
+def test_another_currency_without_the_accounts_amount_is_refused(
+    client: TestClient, person: Person, use_reader: Any
+) -> None:
+    use_reader(
+        StubReader(
+            {"is_financial": True, "transactions": [txn("purchase", "C$25.00", currency="CAD")]}
+        )
+    )
+    send(client, person, png(77))
+    (p,) = only_upload(client, person)["proposals"]
+    r = client.post(
+        f"/proposals/{p['id']}/confirm", headers=person.auth, json={"account_id": person.usd}
+    )
+    assert r.status_code == 422 and "CAD" in r.json()["detail"]
+
+
+def test_discarding_while_reading_stays_discarded(
+    client: TestClient, person: Person, use_reader: Any
+) -> None:
+    class DiscardMidRead(StubReader):
+        def read(self, jpeg: bytes, width: int, height: int, today: date) -> ReadOutcome:
+            with get_admin_engine().begin() as conn:  # the user taps Discard in another tab
+                conn.execute(
+                    text("update public.uploads set status = 'done' where user_id = :u"),
+                    {"u": person.id},
+                )
+            return super().read(jpeg, width, height, today)
+
+    use_reader(DiscardMidRead({"is_financial": True, "transactions": [txn("purchase", "$3.00")]}))
+    send(client, person, png(78))
+    upload = only_upload(client, person)
+    assert (upload["status"], upload["proposals"]) == ("done", [])
