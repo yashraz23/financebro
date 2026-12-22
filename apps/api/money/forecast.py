@@ -187,6 +187,14 @@ def what_if(
     return before, after
 
 
+def first_day_below(line: Sequence[int], threshold: int) -> int | None:
+    """The first day (0..len-1) the line is strictly below `threshold`, or None if it never is."""
+    for day, value in enumerate(line):
+        if value < threshold:
+            return day
+    return None
+
+
 def amount_to_keep_buffer(f: Forecast, buffer: int) -> int:
     """How much to move in so the expected line never drops below the buffer (SPEC §7.3 example)."""
     return max(0, buffer - f.low_amount)

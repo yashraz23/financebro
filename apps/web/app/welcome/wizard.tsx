@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore, useTransition } from "react";
 import { onboard } from "@/app/(app)/actions";
 import { parseAmountToMinor } from "@/lib/money";
+import { runAction } from "@/lib/run-action";
 
 const COUNTRIES: [string, string, string][] = [
   ["US", "United States", "USD"], ["CA", "Canada", "CAD"], ["GB", "United Kingdom", "GBP"],
@@ -22,7 +23,7 @@ function Choice<T extends string>({ name, options, value, onChange }: { name: st
   return (
     <div role="radiogroup" aria-label={name} className="grid gap-2">
       {options.map(([v, label]) => (
-        <label key={v} className={`cursor-pointer rounded-md border-2 px-4 py-3 ${value === v ? "border-sign-yellow bg-card font-bold" : "border-current/30"}`}>
+        <label key={v} className={`cursor-pointer rounded-md border-2 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-sign-yellow px-4 py-3 ${value === v ? "border-sign-yellow bg-card font-bold" : "border-current/30"}`}>
           <input type="radio" name={name} value={v} checked={value === v} onChange={() => onChange(v)} className="sr-only" />
           {label}
         </label>
@@ -62,7 +63,14 @@ export function Wizard() {
   const finish = (help: Help | null) => {
     setError(null);
     const cur = currency || null;
-    const amount = (text: string) => (text.trim() && cur ? parseAmountToMinor(text, cur) : null);
+    // An amount that can't be read is never silently dropped (SPEC §2 rule 8): say which one.
+    const unreadable: string[] = [];
+    const amount = (text: string, label: string, allowNegative = false) => {
+      if (!text.trim() || !cur) return null;
+      const value = parseAmountToMinor(text, cur, { allowNegative });
+      if (value === null) unreadable.push(label);
+      return value;
+    };
     const payload: Record<string, unknown> = {
       age_confirmed: true,
       country: country || null,
@@ -70,22 +78,27 @@ export function Wizard() {
       time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       income_pattern: pattern,
       help_first: help,
-      balance_minor: amount(balance),
-      daily_spend_estimate_minor: amount(spend),
+      balance_minor: amount(balance, "the money in your main account", true),
+      daily_spend_estimate_minor: amount(spend, "your daily spending"),
     };
     if (incomeDate) {
       payload.next_income = {
         name: pattern === "fixed" ? "Pension or benefits" : "Paycheck",
-        amount_minor: amount(incomeAmount),
+        amount_minor: amount(incomeAmount, "the next money in"),
         date: incomeDate,
         repeat: pattern === "regular" || pattern === "fixed" ? incomeRepeat : "once",
       };
     }
     if (billName && billDate) {
-      payload.biggest_bill = { name: billName, amount_minor: amount(billAmount), due_on: billDate, repeat: "monthly" };
+      payload.biggest_bill = { name: billName, amount_minor: amount(billAmount, "the bill amount"), due_on: billDate, repeat: "monthly" };
+    }
+    if (unreadable.length) {
+      setError(`We couldn't read ${unreadable.join(", ")}. Use numbers like 1140.50 (balances can be -45 if overdrawn).`);
+      setStep(3);
+      return;
     }
     start(async () => {
-      const r = await onboard(payload);
+      const r = await runAction(() => onboard(payload));
       if (!r.ok) {
         setError(r.error);
         return;

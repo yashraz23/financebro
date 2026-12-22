@@ -243,3 +243,35 @@ enforce it.
   `docs/DEPLOY.md`): creating the hosted Supabase, Render and Vercel projects needs Yash's
   accounts, and the API image runs with access logs off. `demo.seed` reaches a hosted project only
   when `DEMO_SEED_REMOTE_HOST` names its exact host, and never touches a hosted `api_user` password.
+
+**D-016 · 2026-12-22 · §6, §7.0, §7.3, §7.4, §8, §9, §11 (M2 review)**: Fixes from the end-of-M2
+review (spec-reviewer and rls-auditor, each finding reproduced by a verifier; 12 confirmed, 4
+refuted or duplicates):
+- **Bills move on when paid.** Marking the current due date paid advances `next_due_on` to the next
+  unpaid date, and records the payment as a transaction (on the bill's account, else the first cash
+  account in its currency) linked by `paid_transaction_id`. The balance drops, and the payment never
+  counts as everyday spending. Before, repeats piled up as overdue on day 1 within a month.
+  `record_payment: false` is there for payments already in the ledger.
+- **Spending history starts with the first purchase or refund**, not with a balance snapshot.
+  Before, the onboarding balance counted as history, so after 14 days the estimate was silently
+  dropped for $0/day.
+- Balances can be negative in onboarding and corrections (overdrawn users). The wizard names any
+  amount it can't read instead of dropping it.
+- Running onboarding again never adds a second paycheck or bill. The rough-forecast note edits the
+  estimate in place (`PATCH /me`). Editing income comes later.
+- Status messages name the first day each line dips (`money.forecast.first_day_below`), not the low
+  point. "Updated N days ago" uses the user's own calendar date. The chart labels zero in the user's
+  currency.
+- Offline and failed actions show a designed message (`lib/run-action.ts`); `error.tsx` and
+  `global-error.tsx` catch the rest.
+- Reads to the API time out after 8 s, and 502-504 count as "waking up", so a sleeping free API
+  shows "Waking up, about a minute" rather than a long spinner or an error.
+- The 6-digit email code sign-in from D-004 is in (`CodeLogin`; branded code email generated from
+  brand.json).
+- Custom radio choices show a visible keyboard focus outline.
+- User-entered dates have ranges (due dates within the last year or next five years; transactions
+  within the last year). Text fields refuse control characters. SQL errors never include bound
+  parameters (`hide_parameters=True`), so merchants and amounts can't reach logs (SPEC §9).
+Refuted: currency digits differing between Intl and the API's table (no M2 path offers those
+currencies), skipped income pattern not counting typed income (intentional per §7.4), and card bill
+amounts (no M2 path creates card accounts).

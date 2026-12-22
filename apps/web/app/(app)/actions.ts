@@ -3,7 +3,7 @@
 // Server actions call the API with the signed-in user's token. proxy.ts doesn't cover Server
 // Functions, so each one checks the session itself (Next.js 16 docs).
 import { refresh } from "next/cache";
-import { ApiError, apiDelete, apiPost, type Runway } from "@/lib/api";
+import { ApiError, apiDelete, apiPatch, apiPost, type Runway } from "@/lib/api";
 import { getSignedIn } from "@/lib/supabase/server";
 
 export type ActionResult<T = null> = { ok: true; data: T } | { ok: false; error: string };
@@ -67,6 +67,15 @@ export async function removeBill(billId: string): Promise<ActionResult<null>> {
 export async function correctBalance(accountId: string, amountMinor: number): Promise<ActionResult<null>> {
   const result = await withSession(async (token) => {
     await apiPost(`/accounts/${encodeURIComponent(accountId)}/balance`, token, { amount_minor: amountMinor });
+    return null;
+  });
+  if (result.ok) refresh();
+  return result;
+}
+
+export async function updateEstimate(dailySpendMinor: number): Promise<ActionResult<null>> {
+  const result = await withSession(async (token) => {
+    await apiPatch("/me", token, { daily_spend_estimate_minor: dailySpendMinor });
     return null;
   });
   if (result.ok) refresh();

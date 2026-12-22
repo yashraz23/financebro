@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useState, useTransition, type FormEvent } from "react";
-import { correctBalance, whatIf } from "@/app/(app)/actions";
-import type { Account, Runway, Status } from "@/lib/api";
+import { correctBalance, updateEstimate, whatIf } from "@/app/(app)/actions";
+import { runAction } from "@/lib/run-action";
+import type { Account, Line, Runway, Status } from "@/lib/api";
 import { formatAbout, formatMinor, parseAmountToMinor } from "@/lib/money";
 import { parseWhatIf } from "@/lib/what-if";
 import { StatusBadge } from "@/components/status";
@@ -21,18 +22,26 @@ function longDate(iso: string): string {
   return new Date(`${iso}T00:00:00Z`).toLocaleDateString("en", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 }
 
-function updatedAgo(updatedAt: string | null, today: string): string {
-  if (!updatedAt) return "no balance yet";
-  const days = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${updatedAt.slice(0, 10)}T00:00:00Z`)) / 86_400_000);
+function updatedAgo(updatedOn: string | null, today: string): string {
+  // Both dates are the user's own calendar dates, from the API (never a UTC slice).
+  if (!updatedOn) return "no balance yet";
+  const days = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${updatedOn}T00:00:00Z`)) / 86_400_000);
   return days <= 0 ? "updated today" : days === 1 ? "updated yesterday" : `updated ${days} days ago`;
 }
 
-function headline(r: Runway, currency: string): string {
-  if (r.status === "trouble") {
-    return `Heads up: at this pace you'd go below ${formatMinor(0, currency, { whole: true })} around ${longDate(r.low.date)}.`;
+function headline(line: Line, currency: string, buffer: number): string {
+  // Name the first day the line dips, not the low point, which can be weeks later.
+  const zero = formatMinor(0, currency, { whole: true });
+  if (line.status === "trouble" && line.first_below.zero) {
+    return `Heads up: at this pace you'd go below ${zero} around ${longDate(line.first_below.zero.date)}.`;
   }
-  if (r.status === "tight") {
-    return `Tight around ${longDate(r.low.date)}: about ${formatMinor(r.low.amount_minor, currency, { whole: true })} left.`;
+  if (line.status === "tight") {
+    if (line.first_below.buffer) {
+      return `Tight from ${longDate(line.first_below.buffer.date)}: below your ${formatMinor(buffer, currency, { whole: true })} buffer, lowest about ${formatMinor(line.low.amount_minor, currency, { whole: true })} on ${longDate(line.low.date)}.`;
+    }
+    if (line.first_below.cautious_zero) {
+      return `Tight: if spending runs high you'd go below ${zero} around ${longDate(line.first_below.cautious_zero.date)}.`;
+    }
   }
   return "You're clear for the next 35 days.";
 }
@@ -57,7 +66,7 @@ export function RunwayView({ runway, accounts }: { runway: Runway; accounts: Acc
     }
     setMessage(null);
     start(async () => {
-      const result = await whatIf(parsed.value.amountMinor, parsed.value.date);
+      const result = await runAction(() => whatIf(parsed.value.amountMinor, parsed.value.date));
       if (!result.ok || !result.data.what_if) {
         setMessage(result.ok ? "Couldn't bend the line." : result.error);
         return;
@@ -75,14 +84,14 @@ export function RunwayView({ runway, accounts }: { runway: Runway; accounts: Acc
   const onCorrect = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
-    const amount = parseAmountToMinor(String(form.get("amount") ?? ""), currency);
+    const amount = parseAmountToMinor(String(form.get("amount") ?? ""), currency, { allowNegative: true });
     const accountId = String(form.get("account") ?? "");
     if (amount === null || !accountId) {
-      setMessage("Type the balance your bank shows, like 1140.25.");
+      setMessage("Type the balance your bank shows, like 1140.25 (or -45.10 if overdrawn).");
       return;
     }
     start(async () => {
-      const result = await correctBalance(accountId, amount);
+      const result = await runAction(() => correctBalance(accountId, amount));
       setMessage(result.ok ? "Balance updated." : result.error);
       if (result.ok) setCorrecting(false);
     });
@@ -94,7 +103,7 @@ export function RunwayView({ runway, accounts }: { runway: Runway; accounts: Acc
         <p className="text-sm tracking-widest uppercase">Money in your accounts</p>
         <p className="font-mono text-4xl font-bold md:text-5xl">{formatAbout(runway.balance_minor, currency).toUpperCase()}</p>
         <p className="text-sm">
-          {updatedAgo(runway.balance_updated_at, runway.today)} ·{" "}
+          {updatedAgo(runway.balance_updated_on, runway.today)} ·{" "}
           <button type="button" className="underline underline-offset-4" onClick={() => setCorrecting((v) => !v)} aria-expanded={correcting}>
             Correct my balance
           </button>
@@ -130,7 +139,7 @@ export function RunwayView({ runway, accounts }: { runway: Runway; accounts: Acc
           <StatusBadge status={shown.status} className="bg-card text-base" />
           <span className="text-sm">{weather.label}</span>
         </div>
-        <p className="text-lg font-bold">{headline({ ...runway, ...shown }, currency)}</p>
+        <p className="text-lg font-bold">{headline(shown, currency, runway.buffer_minor)}</p>
         {shown.status !== "clear" && shown.amount_to_keep_buffer_minor > 0 && runway.buffer_minor > 0 && (
           <p>
             Moving {formatMinor(shown.amount_to_keep_buffer_minor, currency, { whole: true })} into this account would keep your{" "}
@@ -144,11 +153,12 @@ export function RunwayView({ runway, accounts }: { runway: Runway; accounts: Acc
       </section>
 
       {runway.rough && (
-        <p role="note" className="rounded-md border-2 border-sign-yellow bg-card p-3 text-sm">
+        <div role="note" className="rounded-md border-2 border-sign-yellow bg-card p-3 text-sm">
           Rough forecast: there isn&apos;t two weeks of history yet, so this uses{" "}
           {runway.daily_spend_minor > 0 ? `your estimate of ${formatMinor(runway.daily_spend_minor, currency, { whole: true })} a day` : "no daily spending at all"}
-          . <Link href="/welcome" className="underline underline-offset-4">Update your estimate</Link>
-        </p>
+          .
+          <EstimateForm currency={currency} />
+        </div>
       )}
 
       <div className="rounded-md bg-card/80 p-3">
@@ -208,7 +218,12 @@ export function RunwayView({ runway, accounts }: { runway: Runway; accounts: Acc
           </h2>
           {runway.unknown_amounts.map((u) => (
             <p key={u.id}>
-              No amount yet for {u.name}. <Link href="/bills" className="underline underline-offset-4">Add it</Link>
+              No amount yet for {u.name}.{" "}
+              {u.kind === "bill" ? (
+                <Link href="/bills" className="underline underline-offset-4">Add it on Bills</Link>
+              ) : (
+                "Editing income arrives in a later update."
+              )}
             </p>
           ))}
           {runway.paid_from_other_accounts.map((u) => (
@@ -219,6 +234,39 @@ export function RunwayView({ runway, accounts }: { runway: Runway; accounts: Acc
           ))}
         </section>
       )}
+    </div>
+  );
+}
+
+function EstimateForm({ currency }: { currency: string }) {
+  const [text, setText] = useState("");
+  const [note, setNote] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const amount = parseAmountToMinor(text, currency);
+    if (amount === null) {
+      setNote("Type a daily amount, like 25.");
+      return;
+    }
+    start(async () => {
+      const result = await runAction(() => updateEstimate(amount));
+      setNote(result.ok ? "Estimate saved." : result.error);
+    });
+  };
+  return (
+    <div className="mt-2 flex flex-wrap items-end gap-2">
+      <span className="sr-only">Change your estimate:</span>
+      <form onSubmit={onSubmit} className="flex flex-wrap items-end gap-2">
+        <label className="flex flex-col text-sm">
+          Everyday spending per day ({currency})
+          <input value={text} onChange={(e) => setText(e.target.value)} inputMode="decimal" className="w-28 rounded border border-current/40 bg-card px-2 py-1 text-base" />
+        </label>
+        <button type="submit" disabled={pending} className="rounded-md bg-sign-yellow px-3 py-1.5 font-bold text-asphalt">
+          Save my estimate
+        </button>
+      </form>
+      <span role="status" className="text-sm">{note}</span>
     </div>
   );
 }

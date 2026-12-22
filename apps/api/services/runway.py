@@ -14,7 +14,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from money.forecast import DEFAULT_DAYS, Forecast, amount_to_keep_buffer, forecast, what_if
+from money.forecast import (
+    DEFAULT_DAYS,
+    Forecast,
+    amount_to_keep_buffer,
+    first_day_below,
+    forecast,
+    what_if,
+)
 from money.ledger import (
     CASH_TYPES,
     Account,
@@ -247,8 +254,19 @@ def build_runway(inputs: RunwayInputs, extra: tuple[int, date] | None = None) ->
                 "amount_minor": fc.low_amount,
             },
             "amount_to_keep_buffer_minor": amount_to_keep_buffer(fc, buffer),
+            # The first day each line dips, for messages like "below $0 around ..." (not the low).
+            "first_below": {
+                "zero": _when(first_day_below(fc.expected, 0)),
+                "buffer": _when(first_day_below(fc.expected, buffer)),
+                "cautious_zero": _when(first_day_below(fc.cautious, 0)),
+            },
             "departures": departures(fc),
         }
+
+    def _when(day: int | None) -> dict[str, Any] | None:
+        if day is None:
+            return None
+        return {"day": day, "date": (today + timedelta(days=day)).isoformat()}
 
     result: dict[str, Any] = {
         "today": today.isoformat(),
@@ -256,6 +274,8 @@ def build_runway(inputs: RunwayInputs, extra: tuple[int, date] | None = None) ->
         "currency": currency,
         "balance_minor": cash_balance,
         "balance_updated_at": updated_at.isoformat() if updated_at else None,
+        # The user's own calendar date for "updated N days ago" (never the UTC date).
+        "balance_updated_on": updated_at.astimezone(tz).date().isoformat() if updated_at else None,
         "has_accounts": bool(cash),
         "daily_spend_minor": per_day,
         "cautious_daily_spend_minor": cautious,
@@ -359,8 +379,9 @@ def load_inputs(db: Session, now: datetime) -> RunwayInputs:
     ]
     first = db.execute(
         text(
-            "select least((select min(occurred_at) from public.transactions),"
-            " (select min(as_of) from public.balance_snapshots))"
+            # Spending history starts with the first purchase or refund. A balance snapshot (from
+            # onboarding or a correction) is not spending history (DECISIONS D-016).
+            "select min(occurred_at) from public.transactions where kind in ('purchase', 'refund')"
         )
     ).scalar_one_or_none()
     tz = _zone(profile["time_zone"])

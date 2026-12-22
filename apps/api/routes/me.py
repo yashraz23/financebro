@@ -3,7 +3,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -27,6 +27,32 @@ class Profile(BaseModel):
     notify_push: bool
     notify_email: bool
     age_confirmed_at: datetime | None
+
+
+class ProfileUpdate(BaseModel):
+    """Only the fields sent are changed. The rough-forecast note edits the estimate here."""
+
+    daily_spend_estimate_minor: int | None = Field(default=None, ge=0, le=10**12)
+    buffer_minor: int | None = Field(default=None, ge=0, le=10**12)
+
+
+@router.patch("/me")
+def update_me(
+    body: ProfileUpdate,
+    claims: Annotated[Claims, Depends(current_user)],
+    db: Annotated[Session, Depends(get_user_db)],
+) -> Profile:
+    sent = body.model_dump(exclude_unset=True)
+    if "daily_spend_estimate_minor" in sent:
+        db.execute(
+            text("update public.profiles set daily_spend_estimate_minor = :v"),
+            {"v": sent["daily_spend_estimate_minor"]},
+        )
+    if sent.get("buffer_minor") is not None:
+        db.execute(
+            text("update public.profiles set buffer_minor = :v"), {"v": sent["buffer_minor"]}
+        )
+    return read_me(claims, db)
 
 
 @router.get("/me")

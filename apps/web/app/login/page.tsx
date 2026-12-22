@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { brand } from "@/lib/brand";
-import { LoginForm } from "./login-form";
+import { CodeLogin, LoginForm } from "./login-form";
 
 export const metadata: Metadata = { title: "Sign in" };
 
@@ -15,6 +15,7 @@ export default function LoginPage() {
         <p>{brand.tagline}</p>
       </header>
       <LoginForm />
+      <CodeLogin />
       {showDemo && (
         <aside className="rounded-md border border-current/20 bg-card p-4 text-sm" aria-label="Local demo logins">
           <p className="font-bold">Local demo logins</p>

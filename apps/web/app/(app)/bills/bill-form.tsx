@@ -2,6 +2,7 @@
 
 import { useState, useTransition, type FormEvent } from "react";
 import { addBill, markBillPaid, removeBill } from "@/app/(app)/actions";
+import { runAction } from "@/lib/run-action";
 import type { Bill } from "@/lib/api";
 import { formatMinor, parseAmountToMinor } from "@/lib/money";
 
@@ -47,8 +48,8 @@ export function BillList({ bills }: { bills: Bill[] }) {
                 className="rounded border-2 border-current px-2 py-1 text-sm font-bold"
                 onClick={() =>
                   start(async () => {
-                    const r = await markBillPaid(b.id, b.next_due_on);
-                    setMessage(r.ok ? `Marked ${b.name} paid for ${b.next_due_on}.` : r.error);
+                    const r = await runAction(() => markBillPaid(b.id, b.next_due_on));
+                    setMessage(r.ok ? `Marked ${b.name} paid for ${b.next_due_on} and recorded the payment.` : r.error);
                   })
                 }
               >
@@ -60,7 +61,7 @@ export function BillList({ bills }: { bills: Bill[] }) {
                 className="rounded px-2 py-1 text-sm underline underline-offset-4"
                 onClick={() =>
                   start(async () => {
-                    const r = await removeBill(b.id);
+                    const r = await runAction(() => removeBill(b.id));
                     setMessage(r.ok ? `Removed ${b.name}.` : r.error);
                   })
                 }
@@ -91,13 +92,13 @@ export function BillForm({ currency }: { currency: string }) {
       return;
     }
     start(async () => {
-      const r = await addBill({
+      const r = await runAction(() => addBill({
         name: String(data.get("name")),
         amount_minor: amount,
         due_on: String(data.get("due_on")),
         repeat: String(data.get("repeat")) as (typeof REPEATS)[number][0],
         type: String(data.get("type")),
-      });
+      }));
       setMessage(r.ok ? `Added ${data.get("name")}.` : r.error);
       if (r.ok) form.reset();
     });

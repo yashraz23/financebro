@@ -4,23 +4,52 @@ Every write runs as the user (RLS) and every amount is integer minor units in a 
 """
 
 import json
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.db import get_user_db
 from money.currency import UnknownCurrencyError, minor_unit_exponent
-from money.schedule import ScheduleError, parse_rule
+from money.schedule import ScheduleError, occurrences, parse_rule
 
 router = APIRouter(tags=["entries"])
 MAX_MINOR = 10**13
 
 Repeat = Literal["once", "weekly", "biweekly", "monthly", "yearly"]
+
+
+def _safe_text(value: str) -> str:
+    """No control characters (a pasted NUL would make Postgres error, and errors must not leak)."""
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise ValueError("text can't contain control characters")
+    return value
+
+
+def _due_date(value: date) -> date:
+    """Bills and income: within the last year or the next five years (a typo like 2016 for 2026
+    would otherwise put years of fake overdue bills on day 1)."""
+    today = datetime.now(UTC).date()
+    if not today - timedelta(days=366) <= value <= today + timedelta(days=1827):
+        raise ValueError("pick a date within the last year or the next five years")
+    return value
+
+
+def _spent_date(value: date) -> date:
+    """Transactions: within the last year, not in the future (a day of slack for time zones)."""
+    today = datetime.now(UTC).date()
+    if not today - timedelta(days=366) <= value <= today + timedelta(days=1):
+        raise ValueError("pick a date within the last year, up to today")
+    return value
+
+
+SafeText = Annotated[str, AfterValidator(_safe_text)]
+DueDate = Annotated[date, AfterValidator(_due_date)]
+SpentDate = Annotated[date, AfterValidator(_spent_date)]
 BillType = Literal[
     "housing", "utilities", "insurance", "card_payment", "loan", "childcare",
     "medical", "education", "subscription", "tax", "other",
@@ -57,16 +86,16 @@ def _json(value: dict[str, Any] | None) -> str | None:
 
 
 class NextIncome(BaseModel):
-    name: str = Field(default="Income", min_length=1, max_length=80)
+    name: SafeText = Field(default="Income", min_length=1, max_length=80)
     amount_minor: int | None = Field(default=None, ge=0, le=MAX_MINOR)
-    date: date
+    date: DueDate
     repeat: Repeat = "once"
 
 
 class BiggestBill(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
+    name: SafeText = Field(min_length=1, max_length=80)
     amount_minor: int | None = Field(default=None, ge=0, le=MAX_MINOR)
-    due_on: date
+    due_on: DueDate
     repeat: Repeat = "monthly"
     type: BillType = "other"
 
@@ -75,7 +104,7 @@ class Onboarding(BaseModel):
     age_confirmed: Literal[True]  # the one required answer (SPEC §1: 18 or older)
     country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
     home_currency: str | None = None
-    time_zone: str | None = Field(default=None, max_length=64)
+    time_zone: SafeText | None = Field(default=None, max_length=64)
     income_pattern: Literal["regular", "varies", "fixed", "none"] | None = None
     help_first: Literal["spending", "bills", "splits", "taxes"] | None = None
     balance_minor: int | None = Field(default=None, ge=-MAX_MINOR, le=MAX_MINOR)
@@ -94,7 +123,14 @@ INCOME_PATTERN = {"regular": "regular", "fixed": "fixed", "varies": "irregular",
 
 @router.post("/onboarding")
 def onboard(body: Onboarding, db: Annotated[Session, Depends(get_user_db)]) -> dict[str, Any]:
-    """Save the first-two-minutes answers and set up what the Runway needs, in one transaction."""
+    """Save the first-two-minutes answers and set up what the Runway needs, in one transaction.
+
+    Running it again (e.g. to change answers) updates the profile and can correct the balance, but
+    never adds a second paycheck or bill: those are managed on their own pages afterwards."""
+    already_onboarded = (
+        db.execute(text("select age_confirmed_at from public.profiles")).scalar_one_or_none()
+        is not None
+    )
     db.execute(
         text(
             "update public.profiles set country = coalesce(:country, country),"
@@ -147,7 +183,7 @@ def onboard(body: Onboarding, db: Annotated[Session, Depends(get_user_db)]) -> d
         )
         created["account_id"] = str(account_id)
 
-    if body.next_income is not None:
+    if body.next_income is not None and not already_onboarded:
         pattern = INCOME_PATTERN.get(body.income_pattern or "", "one_time")
         if body.next_income.repeat != "once" and pattern == "one_time":
             pattern = "regular"
@@ -172,7 +208,7 @@ def onboard(body: Onboarding, db: Annotated[Session, Depends(get_user_db)]) -> d
             ).scalar_one()
         )
 
-    if body.biggest_bill is not None:
+    if body.biggest_bill is not None and not already_onboarded:
         created["bill_id"] = str(
             _insert_bill(db, currency, body.biggest_bill.model_dump(), created["account_id"])
         )
@@ -214,9 +250,9 @@ class NewTransaction(BaseModel):
     account_id: UUID
     kind: Literal["purchase", "refund", "income"]
     amount_minor: int = Field(gt=0, le=MAX_MINOR, description="always positive; kind sets the sign")
-    merchant: str | None = Field(default=None, max_length=120)
-    category: str | None = Field(default=None, max_length=60)
-    occurred_on: date | None = None
+    merchant: SafeText | None = Field(default=None, max_length=120)
+    category: SafeText | None = Field(default=None, max_length=60)
+    occurred_on: SpentDate | None = None
 
 
 @router.post("/transactions", status_code=status.HTTP_201_CREATED)
@@ -285,9 +321,9 @@ def list_transactions(
 
 
 class NewBill(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
+    name: SafeText = Field(min_length=1, max_length=80)
     amount_minor: int | None = Field(default=None, ge=0, le=MAX_MINOR)
-    due_on: date
+    due_on: DueDate
     repeat: Repeat = "monthly"
     type: BillType = "other"
     account_id: UUID | None = None
@@ -331,31 +367,114 @@ def add_bill(body: NewBill, db: Annotated[Session, Depends(get_user_db)]) -> dic
 
 
 class MarkPaid(BaseModel):
-    due_on: date
+    due_on: DueDate
+    # Record the payment as a transaction (linked to the bill, so it lowers the balance but never
+    # counts as everyday spending). Off when the payment is already in the ledger.
+    record_payment: bool = True
 
 
 @router.post("/bills/{bill_id}/paid")
 def mark_bill_paid(
     bill_id: UUID, body: MarkPaid, db: Annotated[Session, Depends(get_user_db)]
-) -> dict[str, str]:
+) -> dict[str, Any]:
+    """Mark one due date paid, record the payment, and move the bill to its next unpaid date."""
     bill = (
         db.execute(
-            text("select amount_minor, currency from public.bills where id = :id"), {"id": bill_id}
+            text(
+                "select name, type, amount_minor, currency, next_due_on, repeat_rule, account_id"
+                " from public.bills where id = :id and archived_at is null"
+            ),
+            {"id": bill_id},
         )
         .mappings()
         .one_or_none()
     )
     if bill is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Bill not found.")
+    already_paid = db.execute(
+        text("select status from public.bill_occurrences where bill_id = :b and due_on = :due"),
+        {"b": bill_id, "due": body.due_on},
+    ).scalar_one_or_none()
+
+    txn_id = None
+    if body.record_payment and bill["amount_minor"] and already_paid != "paid":
+        account_id = (
+            bill["account_id"]
+            or db.execute(
+                text(
+                    "select id from public.accounts where type in ('checking', 'cash')"
+                    " and currency = :cur and archived_at is null order by created_at limit 1"
+                ),
+                {"cur": bill["currency"]},
+            ).scalar_one_or_none()
+        )
+        if account_id is not None:
+            txn_id = db.execute(
+                text(
+                    "insert into public.transactions (account_id, amount_minor, currency, kind,"
+                    " merchant, category, occurred_at, source)"
+                    " values (:a, :amt, :cur, 'purchase', :m, :c, now(), 'manual') returning id"
+                ),
+                {
+                    "a": account_id,
+                    "amt": -bill["amount_minor"],
+                    "cur": bill["currency"],
+                    "m": bill["name"],
+                    "c": bill["type"],
+                },
+            ).scalar_one()
+
     db.execute(
         text(
-            "insert into public.bill_occurrences (bill_id, due_on, amount_minor, currency, status)"
-            " values (:b, :due, :amt, :cur, 'paid')"
-            " on conflict (bill_id, due_on) do update set status = 'paid'"
+            "insert into public.bill_occurrences"
+            " (bill_id, due_on, amount_minor, currency, status, paid_transaction_id)"
+            " values (:b, :due, :amt, :cur, 'paid', :txn)"
+            " on conflict (bill_id, due_on) do update set status = 'paid',"
+            " paid_transaction_id = coalesce(excluded.paid_transaction_id,"
+            " public.bill_occurrences.paid_transaction_id)"
         ),
-        {"b": bill_id, "due": body.due_on, "amt": bill["amount_minor"], "cur": bill["currency"]},
+        {
+            "b": bill_id,
+            "due": body.due_on,
+            "amt": bill["amount_minor"],
+            "cur": bill["currency"],
+            "txn": txn_id,
+        },
     )
-    return {"status": "paid"}
+
+    # Paying the current due date moves the bill to its next unpaid date, so later repeats don't
+    # pile up as overdue. A one-time bill stays on its date (now paid, so it leaves the line).
+    next_due = bill["next_due_on"]
+    try:
+        rule = parse_rule(bill["repeat_rule"])
+    except ScheduleError:
+        rule = None
+    if rule is not None and body.due_on == bill["next_due_on"]:
+        settled = {
+            r[0]
+            for r in db.execute(
+                text(
+                    "select due_on from public.bill_occurrences"
+                    " where bill_id = :b and status in ('paid', 'skipped')"
+                ),
+                {"b": bill_id},
+            )
+        }
+        candidates = occurrences(
+            rule, body.due_on + timedelta(days=1), body.due_on + timedelta(days=400)
+        )
+        upcoming = [d for d in candidates if d not in settled]
+        if upcoming:
+            next_due = upcoming[0]
+            db.execute(
+                text("update public.bills set next_due_on = :next where id = :id"),
+                {"next": next_due, "id": bill_id},
+            )
+    return {
+        "status": "paid",
+        "next_due_on": next_due.isoformat(),
+        "transaction_id": str(txn_id) if txn_id else None,
+    }
 
 
 @router.delete("/bills/{bill_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -25,9 +25,8 @@ def demo_inputs(persona: str, anchor: date = ANCHOR) -> RunwayInputs:
     for o in data.bill_occurrences:
         if o["status"] == "paid":
             paid.setdefault(o["bill_id"], set()).add(o["due_on"])
-    first = min(
-        [t["occurred_at"] for t in data.transactions] + [s["as_of"] for s in data.balance_snapshots]
-    )
+    # Like load_inputs: spending history starts with the first purchase or refund.
+    first = min(t["occurred_at"] for t in data.transactions if t["kind"] in ("purchase", "refund"))
     return RunwayInputs(
         now=datetime.combine(anchor, time(9, 0), tz),
         time_zone=data.profile["time_zone"],
@@ -209,3 +208,52 @@ def test_balance_freshness_is_the_newest_data_not_the_old_snapshot() -> None:
     # The opening snapshot is 90 days old, but transactions run up to yesterday.
     updated = datetime.fromisoformat(r["balance_updated_at"]).date()
     assert (ANCHOR - updated).days <= 2
+
+
+def _new_user_inputs(snapshot_days_ago: int) -> RunwayInputs:
+    now = datetime(2026, 12, 22, 15, 0, tzinfo=UTC)
+    return RunwayInputs(
+        now=now,
+        time_zone="UTC",
+        home_currency="USD",
+        buffer_minor=10000,
+        daily_spend_estimate_minor=3000,
+        accounts=[AccountRow("a1", "Checking", "checking", "USD")],
+        snapshots=[Snapshot("a1", 80000, "USD", now - timedelta(days=snapshot_days_ago))],
+        transactions=[],
+        my_shares={},
+        bills=[],
+        incomes=[],
+        history_start=None,  # no purchases yet: load_inputs ignores snapshots
+    )
+
+
+def test_the_estimate_is_kept_until_there_is_real_spending_history() -> None:
+    # Review finding: the onboarding snapshot used to count as history, so after 14 days the
+    # estimate was dropped for $0/day and the Runway read Clear.
+    r = build_runway(_new_user_inputs(snapshot_days_ago=15))
+    assert r["rough"] is True and r["daily_spend_minor"] == 3000
+
+
+def test_first_below_names_the_first_dip_not_the_low_point() -> None:
+    inputs = _new_user_inputs(snapshot_days_ago=0)
+    r = build_runway(inputs)
+    # 80000 - 3000/day: below the 10000 buffer on day 24, below 0 on day 27; low point day 35.
+    assert r["first_below"]["buffer"]["day"] == 24
+    assert r["first_below"]["zero"] == {"day": 27, "date": "2027-01-18"}
+    assert r["low"]["day"] == 35
+
+
+def test_updated_on_is_the_users_own_calendar_date() -> None:
+    now = datetime(2026, 12, 22, 17, 0, tzinfo=UTC)
+    inputs = _new_user_inputs(snapshot_days_ago=0)
+    la = RunwayInputs(
+        **{
+            **inputs.__dict__,
+            "now": now,
+            "time_zone": "America/Los_Angeles",
+            "snapshots": [Snapshot("a1", 80000, "USD", datetime(2026, 12, 22, 2, 0, tzinfo=UTC))],
+        }
+    )
+    r = build_runway(la)
+    assert r["balance_updated_on"] == "2026-12-21"  # 6pm on the 21st in Los Angeles

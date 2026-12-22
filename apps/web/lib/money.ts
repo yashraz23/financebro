@@ -38,14 +38,22 @@ export function formatAbout(minor: number, currency: string): string {
  * "$23.40" / "23.4" / "1,234" -> integer minor units, or null if it isn't a clear amount.
  * More decimal places than the currency allows is refused, not rounded (SPEC §2 rule 8).
  */
-export function parseAmountToMinor(text: string, currency: string): number | null {
-  const cleaned = text.trim().replace(/^[^\d-]+/, "").replace(/[^\d.,-]+$/, "").replace(/,/g, "");
+export function parseAmountToMinor(
+  text: string,
+  currency: string,
+  opts: { allowNegative?: boolean } = {},
+): number | null {
+  // Balances can be negative (an overdrawn account); purchases and bills never are.
+  const trimmed = text.trim();
+  const negative = Boolean(opts.allowNegative) && /^[-−]/.test(trimmed.replace(/^[^\d-−]*(?=[-−])/, ""));
+  const cleaned = trimmed.replace(/[-−]/g, "").replace(/^[^\d]+/, "").replace(/[^\d.,]+$/, "").replace(/,/g, "");
+  if (/[-−]/.test(trimmed) && !opts.allowNegative) return null;
   const match = /^(\d+)(?:\.(\d+))?$/.exec(cleaned);
   if (!match) return null;
   const digits = fractionDigits(currency);
   const [, whole, fraction = ""] = match;
   if (fraction.length > digits) return null;
-  const minorText = whole + fraction.padEnd(digits, "0");
-  const value = Number(minorText);
-  return Number.isSafeInteger(value) ? value : null;
+  const value = Number(whole + fraction.padEnd(digits, "0"));
+  if (!Number.isSafeInteger(value)) return null;
+  return negative ? -value : value;
 }

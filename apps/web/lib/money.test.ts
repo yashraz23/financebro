@@ -21,6 +21,12 @@ describe("parseAmountToMinor", () => {
     expect(parseAmountToMinor("0.1", "USD")).toBe(10);
     expect(parseAmountToMinor("100", "JPY")).toBe(100);
   });
+  it("accepts a negative balance only when asked", () => {
+    expect(parseAmountToMinor("-45.10", "USD", { allowNegative: true })).toBe(-4510);
+    expect(parseAmountToMinor("-$45", "USD", { allowNegative: true })).toBe(-4500);
+    expect(parseAmountToMinor("$-45", "USD", { allowNegative: true })).toBe(-4500);
+    expect(parseAmountToMinor("-45", "USD")).toBeNull();
+  });
   it("refuses unclear amounts instead of guessing", () => {
     expect(parseAmountToMinor("12.345", "USD")).toBeNull();
     expect(parseAmountToMinor("abc", "USD")).toBeNull();

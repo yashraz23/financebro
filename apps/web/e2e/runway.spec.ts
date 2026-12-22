@@ -15,7 +15,8 @@ test("Maya's Runway reads like the SPEC §8 board", async ({ page }) => {
   const arrivals = page.getByRole("table", { name: /money expected/i });
   await expect(arrivals).toContainText("+11");
   await expect(arrivals).toContainText("$620.00");
-  await expect(page.getByText(/Tight around/)).toBeVisible();
+  // The headline names the first day below the buffer, not the low point (D-016).
+  await expect(page.getByText(/Tight from .*below your \$100 buffer/)).toBeVisible();
 });
 
 test("a $400 flight bends the line and the plan comes back", async ({ page }) => {

@@ -99,7 +99,7 @@ export function RunwayChart({ expected, cautious, bent, buffer, currency, today,
         {/* $0 and buffer guides */}
         <line x1={PAD.left} x2={W - PAD.right} y1={y(0)} y2={y(0)} stroke="var(--trouble)" strokeWidth={1.5} />
         <text x={W - PAD.right} y={y(0) - 4} textAnchor="end" className="fill-current text-[11px]">
-          $0
+          {formatMinor(0, currency, { whole: true })}
         </text>
         {buffer > 0 && (
           <>

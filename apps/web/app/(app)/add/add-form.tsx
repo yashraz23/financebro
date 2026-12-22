@@ -2,6 +2,7 @@
 
 import { useState, useTransition, type FormEvent } from "react";
 import { addTransaction } from "@/app/(app)/actions";
+import { runAction } from "@/lib/run-action";
 import type { Account } from "@/lib/api";
 import { formatMinor, parseAmountToMinor } from "@/lib/money";
 
@@ -34,13 +35,15 @@ export function AddForm({ accounts }: { accounts: Account[] }) {
       return;
     }
     start(async () => {
-      const result = await addTransaction({
-        account_id: account.id,
-        kind,
-        amount_minor: amount,
-        merchant: merchant.trim() || null,
-        occurred_on: null,
-      });
+      const result = await runAction(() =>
+        addTransaction({
+          account_id: account.id,
+          kind,
+          amount_minor: amount,
+          merchant: merchant.trim() || null,
+          occurred_on: null,
+        }),
+      );
       if (result.ok) {
         setMessage(`Added ${shown}${merchant ? ` at ${merchant}` : ""}.`);
         setAmountText("");
@@ -56,7 +59,7 @@ export function AddForm({ accounts }: { accounts: Account[] }) {
       <fieldset className="flex flex-wrap gap-2">
         <legend className="mb-1 font-bold">What happened?</legend>
         {(Object.keys(KIND_LABEL) as Kind[]).map((k) => (
-          <label key={k} className={`cursor-pointer rounded-md border-2 px-3 py-2 ${kind === k ? "border-sign-yellow bg-card font-bold" : "border-current/30"}`}>
+          <label key={k} className={`cursor-pointer rounded-md border-2 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-sign-yellow px-3 py-2 ${kind === k ? "border-sign-yellow bg-card font-bold" : "border-current/30"}`}>
             <input type="radio" name="kind" value={k} checked={kind === k} onChange={() => setKind(k)} className="sr-only" />
             {KIND_LABEL[k]}
           </label>

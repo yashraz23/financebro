@@ -14,4 +14,6 @@ from core.config import get_settings
 
 @lru_cache
 def get_admin_engine() -> Engine:
-    return create_engine(get_settings().admin_database_url, pool_pre_ping=True, echo=False)
+    return create_engine(
+        get_settings().admin_database_url, pool_pre_ping=True, echo=False, hide_parameters=True
+    )

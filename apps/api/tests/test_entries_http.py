@@ -174,7 +174,9 @@ def test_entries_move_the_line(client: TestClient, fresh: dict[str, str]) -> Non
     assert client.delete(f"/bills/{bill.json()['id']}", headers=fresh).status_code == 204
     assert client.get("/bills", headers=fresh).json()[0]["name"] == "Rent"
     txns = client.get("/transactions", headers=fresh).json()
-    assert txns[0]["merchant"] == "Corner Grocer"
+    merchants = [t["merchant"] for t in txns]
+    assert "Corner Grocer" in merchants
+    assert "Phone" in merchants  # marking the bill paid recorded its payment
 
 
 def test_a_transaction_on_someone_elses_or_no_account_is_refused(
@@ -194,3 +196,76 @@ def test_a_transaction_on_someone_elses_or_no_account_is_refused(
         ).status_code
         == 422
     )
+
+
+# ---- Regressions from the end-of-M2 review (DECISIONS D-016) ---------------------------------
+
+
+def test_paying_a_bill_moves_it_on_and_records_the_payment(
+    client: TestClient, fresh: dict[str, str]
+) -> None:
+    created = _onboard(client, fresh)
+    start = TODAY - timedelta(days=60)
+    bill = client.post(
+        "/bills",
+        headers=fresh,
+        json={"name": "Gym", "amount_minor": 4000, "due_on": start.isoformat(), "type": "other"},
+    ).json()["id"]
+    overdue = [d for d in client.get("/runway", headers=fresh).json()["departures"] if d["overdue"]]
+    assert sum(1 for d in overdue if d["name"] == "Gym") >= 2  # two missed months
+
+    before = client.get("/runway", headers=fresh).json()
+    for _ in range(3):  # pay each missed or current date in turn
+        next_due = next(b for b in client.get("/bills", headers=fresh).json() if b["id"] == bill)[
+            "next_due_on"
+        ]
+        if next_due > TODAY.isoformat():
+            break
+        paid = client.post(f"/bills/{bill}/paid", headers=fresh, json={"due_on": next_due})
+        assert paid.status_code == 200 and paid.json()["transaction_id"]
+    after = client.get("/runway", headers=fresh).json()
+    assert not [d for d in after["departures"] if d["name"] == "Gym" and d["overdue"]]
+    assert after["balance_minor"] < before["balance_minor"]  # the payments left the account
+    assert after["daily_spend_minor"] == before["daily_spend_minor"]  # never everyday spending
+    assert created["bill_id"]
+
+
+def test_onboarding_twice_never_doubles_the_paycheck_or_bill(
+    client: TestClient, fresh: dict[str, str]
+) -> None:
+    _onboard(client, fresh)
+    _onboard(client, fresh)
+    r = client.get("/runway", headers=fresh).json()
+    assert [a["day"] for a in r["arrivals"]] == [9, 23]
+    assert len(client.get("/bills", headers=fresh).json()) == 1
+
+
+def test_the_estimate_can_be_changed_on_its_own(client: TestClient, fresh: dict[str, str]) -> None:
+    _onboard(client, fresh)
+    r = client.patch("/me", headers=fresh, json={"daily_spend_estimate_minor": 4100})
+    assert r.status_code == 200
+    assert client.get("/runway", headers=fresh).json()["daily_spend_minor"] == 4100
+
+
+def test_out_of_range_dates_and_control_characters_are_refused(
+    client: TestClient, fresh: dict[str, str]
+) -> None:
+    created = _onboard(client, fresh)
+    bill = {"name": "Typo", "amount_minor": 100, "type": "other"}
+    assert (
+        client.post("/bills", headers=fresh, json={**bill, "due_on": "0001-01-01"}).status_code
+        == 422
+    )
+    old = (TODAY - timedelta(days=400)).isoformat()
+    assert client.post("/bills", headers=fresh, json={**bill, "due_on": old}).status_code == 422
+    ok = (TODAY - timedelta(days=30)).isoformat()
+    assert client.post("/bills", headers=fresh, json={**bill, "due_on": ok}).status_code == 201
+    txn = {"account_id": created["account_id"], "kind": "purchase", "amount_minor": 100}
+    assert (
+        client.post(
+            "/transactions", headers=fresh, json={**txn, "occurred_on": "2000-01-01"}
+        ).status_code
+        == 422
+    )
+    nul = client.post("/transactions", headers=fresh, json={**txn, "merchant": "Corner\u0000Shop"})
+    assert nul.status_code == 422 and "Corner" not in nul.text

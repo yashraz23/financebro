@@ -144,6 +144,9 @@ lower or negative). `history_start` is the first day of the user's history.
   `extra_day`. The purchase lowers both lines but is **not a bill**: it never shortens another
   bill's window and has no `bill_status` entry, so a bill's status can only stay or get worse.
 - `amount_to_keep_buffer(f: Forecast, buffer: int) -> int`: `max(0, buffer − f.low_amount)`.
+- `first_day_below(line, threshold) -> int | None`: the first day the line is strictly below the
+  threshold (day 0 counts), or None. Status messages name this day ("you'd go below $0 around
+  …"), not the low point, which can be weeks later.
 
 Goldens (SPEC §10; balance 114000, buffer 10000, 35 days, no other events unless stated):
 

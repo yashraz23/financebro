@@ -48,8 +48,11 @@ export type Line = {
   cautious: number[];
   low: { day: number; date: string; amount_minor: number };
   amount_to_keep_buffer_minor: number;
+  first_below: { zero: When | null; buffer: When | null; cautious_zero: When | null };
   departures: Departure[];
 };
+
+export type When = { day: number; date: string };
 
 export type Runway = Line & {
   today: string;
@@ -57,6 +60,7 @@ export type Runway = Line & {
   currency: string | null;
   balance_minor: number;
   balance_updated_at: string | null;
+  balance_updated_on: string | null;
   has_accounts: boolean;
   daily_spend_minor: number;
   cautious_daily_spend_minor: number;
@@ -99,13 +103,17 @@ export class ApiError extends Error {
   }
 }
 
-const WAKING = "We couldn't reach the server. It may be waking up; try again in a minute.";
+export const WAKING = "We couldn't reach the server. It may be waking up; try again in a minute.";
+const READ_TIMEOUT_MS = 8000;
+// A sleeping free-tier API holds requests while it starts, or answers 502-504 (SPEC §11).
+const WAKING_STATUSES = new Set([502, 503, 504]);
 
 async function call<T>(method: string, path: string, accessToken: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${apiUrl()}${path}`, {
       method,
+      signal: method === "GET" ? AbortSignal.timeout(READ_TIMEOUT_MS) : undefined,
       headers: {
         Authorization: `Bearer ${accessToken}`,
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
@@ -116,6 +124,7 @@ async function call<T>(method: string, path: string, accessToken: string, body?:
   } catch {
     throw new ApiError(WAKING, null);
   }
+  if (WAKING_STATUSES.has(res.status)) throw new ApiError(WAKING, null);
   if (!res.ok) {
     let detail = `The server answered ${res.status}.`;
     try {
@@ -133,3 +142,4 @@ async function call<T>(method: string, path: string, accessToken: string, body?:
 export const apiGet = <T>(path: string, token: string) => call<T>("GET", path, token);
 export const apiPost = <T>(path: string, token: string, body: unknown) => call<T>("POST", path, token, body);
 export const apiDelete = (path: string, token: string) => call<void>("DELETE", path, token);
+export const apiPatch = <T>(path: string, token: string, body: unknown) => call<T>("PATCH", path, token, body);

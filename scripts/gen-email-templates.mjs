@@ -29,7 +29,23 @@ const page = (heading, body, linkText, link) => `<!doctype html>
 </html>
 `;
 
+const codePage = `<!doctype html>
+<html lang="en">
+  <body style="font-family: system-ui, sans-serif; font-size: 16px; color: #1E2326; background: #E7EAEA; padding: 24px;">
+    <div style="max-width: 480px; margin: 0 auto; background: #F7F9F8; padding: 24px; border-radius: 8px;">
+      <h1 style="font-size: 22px; margin: 0 0 12px;">Your ${name} sign-in code</h1>
+      <p>Type this code where you asked for it. It works once and expires soon.</p>
+      <p style="font-family: ui-monospace, monospace; font-size: 32px; letter-spacing: 8px; font-weight: bold; margin: 24px 0;" data-code="{{ .Token }}">{{ .Token }}</p>
+      <p style="font-size: 14px;">If you didn't ask for this, you can ignore this email.</p>
+      <p style="font-size: 14px;">${name}</p>
+    </div>
+  </body>
+</html>
+`;
+
 const templates = {
+  // Sign in with a 6-digit code: works inside an installed app, where links open the browser (D-004).
+  "magic_link.html": codePage,
   "confirmation.html": page(
     `Confirm your email for ${name}`,
     `Tap the button to confirm {{ .Email }} and finish creating your ${name} account.`,
