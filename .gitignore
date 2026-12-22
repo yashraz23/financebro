@@ -1,0 +1,48 @@
+# Real financial data never enters the repo (SPEC §2 rule 7)
+private/
+
+# Secrets. .env.example (names only) is the one env file that is committed.
+.env
+.env.*
+!.env.example
+*.pem
+supabase/signing_keys.json
+supabase/.temp/
+supabase/.branches/
+
+# Generated from brand.json (scripts/gen-email-templates.mjs)
+supabase/templates/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+.pnpm-store/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+htmlcov/
+
+# Test output
+playwright-report/
+test-results/
+coverage/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Claude Code local-only settings
+.claude/settings.local.json
