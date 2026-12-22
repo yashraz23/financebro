@@ -51,3 +51,114 @@ email code login (which works inside an installed app, unlike magic links) is ad
   `[local_smtp]` (Mailpit). Pinned as a root dev dependency.
 - Next.js 16 uses `proxy.ts`, not `middleware.ts`. TypeScript is pinned to 6.0.x because the
   ESLint packages Next uses don't accept TypeScript 7.
+
+**D-006 · 2026-12-21 · §6, §12 M0**: The local stack (Supabase CLI 3.7.0, Postgres 17.12) already
+signs login tokens with **ES256** and serves the key at `/auth/v1/.well-known/jwks.json`, so local
+matches hosted and no `signing_keys_path` is configured. Checked by creating a user, signing in with
+a password, and decoding the token: `alg=ES256`, `iss=http://127.0.0.1:54321/auth/v1`,
+`aud=authenticated`, `role=authenticated`. The API never trusts HS256. CLI issue #4751 reported
+local keys being regenerated, so the API refetches the key set when it sees an unknown `kid`.
+Local services: only Postgres, Auth, the Kong gateway and Mailpit run. The Data API, realtime,
+studio, storage, edge functions and analytics are off in `config.jsonc`, and login works without
+the Data API. `auto_expose_new_tables` is `false`, so a missing GRANT fails locally exactly as it
+would when hosted. The CLI suggests its experimental lighter stack; it is not used in M0 because
+Supabase says its flags and output can still change.
+
+**D-007 · 2026-12-22 · §6, §7.2, §12 M0**: The M0 schema creates the tables the demo data needs
+plus `profiles` and `proposals`: accounts, balance_snapshots, transactions, bills,
+bill_occurrences, incomes, groups, group_members, expenses, expense_shares, settlements. uploads,
+goals, memories, alerts, llm_usage, fx_rates, invites and calendar/push tables arrive by new
+migration in the milestone that first needs them (applied migrations are never edited). Additions
+to §6, each because a later rule can't be built without it:
+- `transactions.amount_minor` is **signed** (negative = money out) and a check ties the sign to
+  `kind`. Kinds are purchase, refund, income, transfer_in/out, settlement_in/out, adjustment.
+  Declined payments and payment requests are never stored, so they can't become spending (§7.1).
+  A card payment is a linked pair of transfers (`transfer_group_id`), never spending (§6).
+- Credit-card fields on accounts (`statement_balance_minor`, close/due day, planned payment): the
+  card bill uses the closed statement, so card purchases are counted once (§6, §7.4).
+- `bill_occurrences` (paid/skipped per due date) and `incomes.pattern`
+  (regular/fixed/irregular/one_time; reliable = regular, fixed, or confirmed).
+- `group_members` has nullable `user_id` (guests), `display_name` and a stable `position` for
+  split tie-breaks; shares and settlements point at members, not users. Profiles are visible only
+  to their owner, so group members see names (on group_members) and nothing else (§2 rule 6).
+- Composite foreign keys (`(account_id, user_id)`, `(member_id, group_id)`, ...) stop a row from
+  being attached to another user's account or another group's member, because plain foreign-key
+  checks ignore row-level security.
+- Every migration revokes all from anon, authenticated and service_role and grants back only
+  select/insert/update/delete to authenticated: Supabase's default privileges still hand out
+  TRUNCATE (which ignores RLS), REFERENCES and TRIGGER even with auto-expose off.
+- `proposals` has `unique (user_id, source_lane, dedupe_key)` and a check that `applied_at` is set
+  exactly when status is applied (apply-once, §2 rule 3).
+- Deleting a user sets `user_id`/`created_by` to null on group rows so other members' balances
+  still add up (§9 Delete everything).
+
+**D-008 · 2026-12-22 · §4**: Tooling settled while building M0:
+- **TypeScript 6.0.3**, not 7: `eslint-config-next` 16.5.3 and typescript-eslint declare
+  `typescript <6.1`. **ESLint 9.39** rather than the template's 10, because the import, jsx-a11y
+  and react plugins Next pulls in only accept up to 9 (`pnpm peers check` is clean).
+- pnpm 11's 1-day `minimumReleaseAge` stays on. Versions are pinned at least a day old rather than
+  excluded (supabase-js 2.120.1, not 2.121.0, which was published that day).
+- **Cache Components stays on** (the Next 16 default). Session reads sit behind `<Suspense>` and
+  call `await connection()` first, because token expiry reads the clock, which prerendering
+  refuses. `/` builds as a partial prerender.
+- The login email template is generated from brand.json on `pnpm install` (the `prepare` script)
+  as well as by `pnpm dev`, because every Supabase CLI command, even `stop`, fails if the template
+  file in `config.jsonc` is missing.
+- Python 3.13 via uv (LangGraph's supported range; the machine's 3.14 is not used). Sync FastAPI
+  routes with sync SQLAlchemy + psycopg 3 in M0; PyJWT's key client is synchronous anyway.
+- FastAPI 0.168 nests included routers, so tests list routes from the OpenAPI schema.
+- `pnpm dev` keeps the web server restarting itself when `next.config.ts` changes.
+
+**D-009 · 2026-12-22 · §7.4, §10 (SPEC v2.2)**: Money rules the spec left open, settled now so M1
+is unambiguous. Each one keeps every §10 golden value (checked by hand):
+- Forecast status uses **end-of-day balances**, and "below" means strictly less than.
+  Checking after each step would make the base golden case Trouble (−$2 before payday lands).
+- Daily spend = `ceil(net spend ÷ min(56, days of history))`, needing at least 14 days. Rounding
+  up is the cautious choice, and the line stays in whole cents.
+- Cautious spend = nearest-rank p80 of 7-day blocks back from yesterday, `max(expected, ...)`.
+- Card purchases count in daily spend; the card bill is only the closed, unpaid statement.
+- `forecast()` takes dated events. Repeat rules are expanded separately; monthly rules clamp to
+  the month's last day without drifting.
+- Per-bill window: "next" = next event on a strictly later day; same-day bills share a window;
+  no next event runs to day 35.
+- Still to settle in M1, with recommendations in the M0 review: FX rate source and rounding
+  (`Decimal`, half-even, rates fetched outside `money/` into an `fx_rates` table), split
+  validation (percentages in basis points summing to 10,000), and the minor-unit table for
+  0- and 3-decimal currencies (added in M0 as `money/currency.py`).
+
+**D-010 · 2026-12-22 · §4, §7.6, §11 (SPEC v2.2)**: Facts for later milestones, checked on
+2026-12-21, recorded so they aren't rediscovered:
+- M2: Supabase's built-in email only reaches team members (2 per hour), so set up a real email
+  provider before any beta tester signs up. Render must reach the database through the pooler in
+  session mode (no outbound IPv6). Vercel Hobby is non-commercial use only.
+- M3: `google/gemini-3.1-flash-lite` has no strict zero-retention provider. Choose the reader by
+  score among strict-ZDR image models, or accept Google's safety retention and disclose it.
+- M5: pg_net times out after 2 s with no retry, while a free Render API takes about 1 min to
+  wake. Render's free tier blocks email ports 465 and 587.
+- M7: most IRS publications online are 2025 editions. The 65+ deduction needs an SSN and joint
+  filing for married couples.
+
+**D-011 · 2026-12-22 · §2 rule 6, §5, §14**: Fixes from the end-of-M0 review (spec-reviewer,
+rls-auditor and money-auditor, each finding checked by an adversarial verifier; 9 confirmed, 5
+refuted or duplicates). The migrations weren't on main yet, so they were edited rather than
+patched by new ones:
+- `transactions.expense_id` could point at any expense in any group, because foreign-key checks
+  ignore RLS. The insert/update policies now require the expense to be visible to the caller
+  (a group they belong to). If someone leaves a group, they must clear the link before editing
+  that transaction.
+- Group owners could bind any user to a seat. Owners now add guests only (`user_id is null`), and
+  `user_id` is not updatable through the API. Real people join by claiming a seat with an invite,
+  through a SECURITY DEFINER function, in M4.
+- `groups.created_by` was updatable, and a creator kept seeing a group after leaving it. Only name,
+  kind and simplify_debts are updatable now, and `created_by` grants visibility only until the
+  group's first member exists (new `group_has_members`).
+- `balance_snapshots` and `bill_occurrences` carry `currency` with a composite FK to the
+  account/bill, so an amount can never lose its currency.
+- The edit hook (`guard-edits.mjs`) blocks every env file except `.env.example`, and read denies
+  cover the common env file names. A wildcard read deny would also block `.env.example`, because
+  deny rules win over allow rules.
+- The money boundary test is an allowlist of pure stdlib modules, and it also flags clock reads.
+- Demo data: an event due on the anchor day is now upcoming (it was lost), and seeding uses each
+  persona's own local date.
+- The brand rename check deletes its build folder afterwards, and ESLint ignores `.next*`.
+pgTAP isolation checks: 57 (8 new, each exploit refused plus the legitimate action still allowed).

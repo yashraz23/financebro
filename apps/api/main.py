@@ -1,0 +1,36 @@
+"""FastAPI entry point. Run `pnpm dev` at the repo root, or `uv run uvicorn main:app`."""
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from core.brand import brand
+from core.config import get_settings
+from routes import accounts, health, me
+
+
+async def validation_error(_: Request, exc: Exception) -> JSONResponse:
+    """422 without echoing what was sent: inputs can contain amounts and merchants (SPEC §9)."""
+    errors = exc.errors() if isinstance(exc, RequestValidationError) else []
+    safe = [{"loc": e.get("loc"), "msg": e.get("msg"), "type": e.get("type")} for e in errors]
+    return JSONResponse(status_code=422, content={"detail": safe})
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(title=f"{brand.name} API", description=brand.tagline)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[settings.web_origin],
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+    app.add_exception_handler(RequestValidationError, validation_error)
+    app.include_router(health.router)
+    app.include_router(me.router)
+    app.include_router(accounts.router)
+    return app
+
+
+app = create_app()

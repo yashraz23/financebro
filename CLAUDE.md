@@ -1,10 +1,19 @@
 # CLAUDE.md
 
-Money web app. The full build spec is `SPEC.md`; `docs/DECISIONS.md` records every place the build
-diverges from it or settles something it left open, and wins where the two disagree. Build one
-milestone at a time and stop after each one for Yash's OK (SPEC §12).
+Money web app built from `SPEC.md`, one milestone at a time; stop after each one for Yash's OK
+(SPEC §12). `docs/DECISIONS.md` records every divergence from the spec and wins where they
+disagree. The app's name lives only in `brand.json`.
 
-> Stub written in milestone 0, step 1. Commands and gotchas are filled in as M0 lands (step 12).
+## Commands (PowerShell or any shell; everything runs on Windows)
+
+- `pnpm install; pnpm dev`: starts Docker if needed, local Supabase, then web :3000 and API :8000.
+  Demo logins: `maya|devon|rosa|walt@demo.test`, password `demo-pass-1`. Mailpit: :54324.
+- Web (`apps/web`): `pnpm --filter web lint | typecheck | test | build | e2e`
+- API (`apps/api`): `uv run ruff check .`, `uv run ruff format .`, `uv run mypy .`,
+  `uv run pytest -m "not db"` (offline), `uv run pytest -m db` (needs the stack)
+- Database: `pnpm exec supabase migration new <name>`, `pnpm db:reset`, `pnpm db:test` (pgTAP)
+- Demo data: `uv run python -m demo.seed --reset` (in apps/api; local stack only)
+- Brand: `pnpm check:brand` (no hard-coded name), `pnpm brand:rename-check` (rename works)
 
 ## Rules that can't bend (SPEC §2)
 
@@ -19,9 +28,40 @@ milestone at a time and stop after each one for Yash's OK (SPEC §12).
 
 ## Repo rules
 
-- Never credit Claude or any AI as author or co-author: no `Co-Authored-By` trailers, no "Generated with" footers, no AI entries in docs.
-- The app name lives only in `brand.json`. Never type it in `apps/` source, table names, storage keys or routes.
-- `apps/api/money/` imports nothing from `agents/`, `pipelines/`, `routes/` or `core/`, and makes no network calls.
-- Never edit a migration that exists on `origin/main`. Add a new one.
+- Never credit Claude or any AI as author or co-author: no `Co-Authored-By` trailers, no
+  "Generated with" footers, no AI entries in docs. A commit-msg hook and CI enforce it.
+- Never type the app name in `apps/`, migrations, table names, storage keys or routes. Web reads
+  `lib/brand.ts`, the API reads `core/brand.py`, prompts use `{app_name}`.
+- `apps/api/money/` imports only pure stdlib and itself, and makes no network calls (tested).
+- User requests reach the database only through `core/db.py` (`get_user_db` / `user_session`).
+  Only `demo/` and `pipelines/` may import `core/admin_db.py` (tested).
+- Every new table: RLS enabled and forced, `revoke all` from anon/authenticated/service_role,
+  grant only what's needed to `authenticated`, `(select auth.uid())` policies, composite FKs to
+  the owner. `supabase/tests/rls_catalog.test.sql` fails CI otherwise. Add rows for it to
+  `rls_isolation.test.sql`, and any new id route to `OTHER_USERS_ID` in `tests/test_isolation_http.py`.
+- Never edit a migration that exists on `origin/main`, or any env file except `.env.example`
+  (`.claude/hooks/guard-edits.mjs` blocks both). Add a new migration instead.
+- Foreign keys ignore RLS: any column that points at another table needs a composite FK to the
+  owner/group or a policy check that the caller can see the target (see DECISIONS D-011).
 - Ask before pushing, opening or merging a PR, deploying, or any Supabase command with `--remote`.
-- Log every divergence from SPEC.md in `docs/DECISIONS.md` with the reason.
+- Log every divergence from SPEC.md in `docs/DECISIONS.md` (D-NNN · date · section).
+
+## Gotchas found the hard way
+
+- Next.js 16 uses `proxy.ts`, never `middleware.ts`. Read `apps/web/node_modules/next/dist/docs/`
+  before using a Next API (see `apps/web/AGENTS.md`).
+- Cache Components is on: anything reading the session goes inside `<Suspense>`, after
+  `await connection()` (token checks read the clock).
+- TypeScript is pinned to 6.0.x: Next's ESLint packages reject TS 7. Don't `add typescript@latest`.
+- pnpm 11 keeps a 1-day release-age guard. Pin versions at least a day old; don't add exclusions.
+- Supabase CLI v3: local by default, `--remote` for hosted, config is `supabase/config.jsonc`.
+  Every CLI command validates the email template path, so templates are generated on `pnpm install`.
+- FastAPI 0.168 nests included routers; list routes from `app.openapi()["paths"]`, not `app.routes`.
+- Local auth signs ES256 tokens; the API refuses HS256. PyJWT waits 30 s before refetching keys
+  for an unknown key id.
+
+## Agents and checks
+
+- Stop hook runs the fast check (types, lint, money tests, brand) and blocks finishing on failure.
+- `.claude/agents/`: `spec-reviewer` (end of every milestone, SPEC §14 step 5), `rls-auditor`
+  (migrations, auth, db or routes change), `money-auditor` (anything in `money/`). All read-only.

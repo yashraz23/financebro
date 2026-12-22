@@ -1,0 +1,22 @@
+{
+  "name": "root",
+  "private": true,
+  "packageManager": "pnpm@11.29.1",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "prepare": "git config core.hooksPath .githooks && node scripts/gen-email-templates.mjs",
+    "dev": "node scripts/dev.mjs",
+    "env:local": "node scripts/env.mjs",
+    "check:brand": "node scripts/check-brand.mjs",
+    "brand:rename-check": "node scripts/brand-rename-check.mjs",
+    "supabase": "supabase",
+    "db:reset": "supabase db reset",
+    "db:test": "supabase test db"
+  },
+  "devDependencies": {
+    "concurrently": "10.1.0",
+    "supabase": "3.7.0"
+  }
+}
