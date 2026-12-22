@@ -67,9 +67,15 @@ def build_plan(
         if b.amount_minor is None:
             unknown.add(b.ref)
             continue
-        if b.next_due_on <= today and b.next_due_on not in b.paid_dates:
-            placed_bills.append(Bill(day=1, amount_minor=b.amount_minor, ref=f"{b.ref}@overdue"))
-            overdue.add(b.ref)
+        if b.next_due_on <= today:
+            # Every unpaid due date from next_due_on through today is overdue and goes on day 1.
+            past = {b.next_due_on} | (
+                set(occurrences(b.rule, b.next_due_on, today)) if b.rule else set()
+            )
+            for d in sorted(past - b.paid_dates):
+                ref = f"{b.ref}@overdue" if d == b.next_due_on else f"{b.ref}@{d}@overdue"
+                placed_bills.append(Bill(day=1, amount_minor=b.amount_minor, ref=ref))
+                overdue.add(b.ref)
         start = max(b.next_due_on, tomorrow)
         future: set[date] = set(occurrences(b.rule, start, last)) if b.rule else set()
         if b.next_due_on >= tomorrow:
@@ -81,14 +87,16 @@ def build_plan(
                 )
 
     for i in incomes:
-        if i.next_on is None:
-            continue  # e.g. irregular income with no expected date
+        if i.next_on is None and i.rule is None:
+            continue  # e.g. irregular income with no expected date: nothing to place
         if i.amount_minor is None:
             unknown.add(i.ref)
             continue
-        start = max(i.next_on, tomorrow)  # never assume a missed payment arrives
+        # Never assume a missed payment arrives: start tomorrow at the earliest. A rule with no
+        # stored next date (e.g. "15th and last day") is placed from the rule alone.
+        start = tomorrow if i.next_on is None else max(i.next_on, tomorrow)
         expected: set[date] = set(occurrences(i.rule, start, last)) if i.rule else set()
-        if i.next_on >= tomorrow:
+        if i.next_on is not None and i.next_on >= tomorrow:
             expected.add(i.next_on)
         for d in sorted(expected):
             if tomorrow <= d <= last:

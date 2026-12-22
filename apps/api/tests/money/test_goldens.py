@@ -132,7 +132,16 @@ def test_what_if_a_400_flight_bends_the_line() -> None:
     assert all(
         a == b - 40000 for a, b in zip(after.expected[20:], before.expected[20:], strict=True)
     )
-    assert after.bill_status["what_if"] in (Status.TIGHT, Status.CLEAR, Status.TROUBLE)
+    assert set(after.bill_status) == set(before.bill_status)  # the purchase is not a bill
+
+
+def test_a_what_if_purchase_never_improves_a_bill() -> None:
+    # Review finding: as a "bill" the purchase used to cut rent's window short and flip it to Clear.
+    before, after = what_if(
+        120000, [Bill(9, 90000, "rent")], [Income(30, 62000, "pay")], 2000, 2000, 0, 1, 10
+    )
+    assert before.bill_status == {"rent": Status.TROUBLE}
+    assert after.bill_status == {"rent": Status.TROUBLE}
 
 
 # ---- Credit card (SPEC §10) ------------------------------------------------------------------

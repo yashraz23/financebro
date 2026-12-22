@@ -83,11 +83,12 @@ def is_everyday_spend(txn: Txn, account: Account) -> bool:
 
 
 def spend_amount(txn: Txn, my_shares: Mapping[str, int] | None = None) -> int:
-    """Positive = spending. A shared purchase counts only the user's share (SPEC §7.4)."""
-    if txn.kind == "purchase" and my_shares and txn.expense_id is not None:
+    """Positive = spending. For a shared expense only the user's share counts (SPEC §7.4):
+    a purchase adds the share, a refund on that expense takes the share back off."""
+    if txn.kind in SPEND_KINDS and my_shares and txn.expense_id is not None:
         share = my_shares.get(txn.expense_id)
         if share is not None:
-            return share
+            return abs(share) if txn.kind == "purchase" else -abs(share)
     return -txn.amount_minor
 
 
@@ -96,10 +97,29 @@ def spending_total(
     accounts: Mapping[str, Account],
     my_shares: Mapping[str, int] | None = None,
 ) -> int:
-    """Net everyday spending: purchases minus refunds, card purchases included, transfers not."""
-    return sum(
-        spend_amount(t, my_shares) for t in txns if is_everyday_spend(t, accounts[t.account_id])
-    )
+    """Net everyday spending: purchases minus refunds, card purchases included, transfers not.
+
+    All counted transactions must be in one currency, matching their accounts; convert first
+    otherwise (two currencies are never added together, SPEC §2 rule 2).
+    """
+    total = 0
+    currency: str | None = None
+    for t in txns:
+        account = accounts[t.account_id]
+        if not is_everyday_spend(t, account):
+            continue
+        if t.currency != account.currency:
+            raise ValueError(
+                f"transaction {t.id} is in {t.currency} but its account is in {account.currency}"
+            )
+        if currency is None:
+            currency = t.currency
+        elif t.currency != currency:
+            raise ValueError(
+                f"spending mixes {currency} and {t.currency}; convert to one currency first"
+            )
+        total += spend_amount(t, my_shares)
+    return total
 
 
 def card_bill_amount(account: Account, current_balance_minor: int) -> tuple[int, bool]:

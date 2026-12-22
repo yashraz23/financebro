@@ -16,7 +16,9 @@ ISO 4217 code (SPEC §2 rule 2). FX rates are `decimal.Decimal`. Rules come from
   - `rate` = units of `to_currency` per 1 unit of `from_currency`. It must be a `Decimal`
     (anything else raises `TypeError`) and greater than 0.
   - Same currency: `rate` must equal 1; returns `amount_minor` unchanged.
-  - Result = `amount_minor × rate × 10^(exp_to − exp_from)`, rounded **half-even** to an int.
+  - Result = `amount_minor × rate × 10^(exp_to − exp_from)`, rounded **half-even** to an int,
+    computed exactly with integers (never in a limited-precision or caller-changed decimal
+    context). Both codes are checked even when they're the same.
   - Goldens: EUR 100000 at 1.0873 → USD 108730. JPY 12345 at 0.006712 → USD 8286. KWD 1234 at
     3.2541 → USD 402. USD 1 → EUR at 0.5 → 0 (half-even); USD 3 → EUR at 0.5 → 2.
 
@@ -64,7 +66,9 @@ Goldens: 10000 equal by 3 → [3334, 3333, 3333]. 5 equal by 3 → [2, 2, 1]. 80
   - `{"freq": "weekly" | "biweekly" | "monthly", "interval": n (default 1), "anchor_date": "YYYY-MM-DD"}`
   - `{"freq": "semimonthly", "days": [15, 31]}` (31 means the month's last day)
   - `{"freq": "yearly", "dates": ["01-15", "04-15"]}` (MM-DD; 02-29 → Feb 28 in other years)
-  - anything else raises `ScheduleError`.
+  - anything else raises `ScheduleError`: the rule must be a mapping, `interval` and `days` real
+    ints (not bool, float or str), `days`/`dates` non-empty lists, each date an `MM-DD` string
+    that exists in a leap year (02-29 yes, 04-31 and 02-30 no).
 - `occurrences(rule: RepeatRule, start: date, end: date) -> list[date]`: sorted dates in
   `[start, end]` inclusive. Monthly keeps the anchor's day, clamped to each month's last day,
   without drifting. Weekly/biweekly step 7 or 14 × interval days from the anchor, both directions.
@@ -88,10 +92,13 @@ Goldens: 10000 equal by 3 → [3334, 3333, 3333]. 5 equal by 3 → [2, 2, 1]. 80
   **credit card** account, not `excluded_from_spend`. Transfers (including card payments),
   settlements, income and adjustments never count.
 - `spend_amount(txn, my_shares: Mapping[str, int] | None = None) -> int`: positive = spending.
-  A purchase of −5000 → 5000, a refund of +1000 → −1000. A purchase whose `expense_id` is in
-  `my_shares` counts only the user's share (SPEC §7.4).
+  A purchase of −5000 → 5000, a refund of +1000 → −1000. A purchase or refund whose
+  `expense_id` is in `my_shares` counts only the user's share (SPEC §7.4): the purchase adds
+  `|share|`, the refund takes `|share|` off. A partial refund is recorded as its own expense.
 - `spending_total(txns, accounts: Mapping[str, Account], my_shares=None) -> int`: sum of
-  `spend_amount` over everyday-spend transactions.
+  `spend_amount` over everyday-spend transactions. Each counted transaction's currency must match
+  its account's, and all counted transactions must share one currency; otherwise `ValueError`
+  (convert first; two currencies are never added together).
 - `card_bill_amount(account, current_balance_minor) -> tuple[int, bool]`: `(amount, is_estimate)`.
   The statement balance if known, else the planned payment, else what's owed on the card
   (`max(0, −current_balance_minor)`) marked as an estimate (SPEC §7.4).
@@ -134,7 +141,8 @@ lower or negative). `history_start` is the first day of the user's history.
   - `possible_income: tuple[Income, ...]`: the unreliable incomes.
 - `what_if(balance, bills, incomes, daily_spend, cautious_daily_spend, buffer, extra_minor,
   extra_day, days=35) -> tuple[Forecast, Forecast]`: (before, after) with an extra purchase on
-  `extra_day`.
+  `extra_day`. The purchase lowers both lines but is **not a bill**: it never shortens another
+  bill's window and has no `bill_status` entry, so a bill's status can only stay or get worse.
 - `amount_to_keep_buffer(f: Forecast, buffer: int) -> int`: `max(0, buffer − f.low_amount)`.
 
 Goldens (SPEC §10; balance 114000, buffer 10000, 35 days, no other events unless stated):
@@ -148,6 +156,21 @@ Goldens (SPEC §10; balance 114000, buffer 10000, 35 days, no other events unles
 | pay 62000 is unreliable (irregular, unconfirmed) | not on the line; day 11 = −200 → Trouble; listed in `possible_income` |
 | SPEC §8 board: bills 699 day 2, 90000 day 9, 3500 day 24; pay 62000 days 11 and 25; 2200/day, cautious 3000/day | Spotify Clear (window days 2–8), Rent Tight (window days 9–10: expected 3501 then 1301; cautious −3699 then −6699), Phone Clear (day 24 only: expected 29001, cautious 9801) |
 | same board with buffer 30000 | Phone Tight |
+
+## `money.plan` (SPEC §7.4 v2.2, D-013)
+
+- `BillItem(ref, amount_minor | None, next_due_on, rule=None, paid_dates=frozenset())`;
+  `IncomeItem(ref, amount_minor | None, pattern, next_on | None, rule=None, confirmed=False)`.
+- `build_plan(today, bills, incomes, days=35) -> Plan(bills, incomes, overdue, unknown_amounts)`:
+  - Bills: every unpaid due date from `next_due_on` through today (the stored date plus the rule's
+    dates) goes on **day 1**, and the bill's ref joins `overdue`. Future dates come from the rule
+    plus the stored `next_due_on`, skipping `paid_dates`, within days 1..`days`. Refs are
+    `"{ref}@{date}"`, `"{ref}@overdue"` for the stored overdue date, `"{ref}@{date}@overdue"` for
+    other overdue dates.
+  - Income: reliable only if `pattern` is regular or fixed, or `confirmed`. Placed from tomorrow
+    at the earliest (a missed payment is never assumed to arrive). With no `next_on`, it is placed
+    from its rule alone; with neither, it is skipped.
+  - A missing amount is never guessed: the item is left off and its ref goes in `unknown_amounts`.
 
 ## Clarifications (from the independent oracle tests, M1)
 
