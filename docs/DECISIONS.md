@@ -63,3 +63,31 @@ studio, storage, edge functions and analytics are off in `config.jsonc`, and log
 the Data API. `auto_expose_new_tables` is `false`, so a missing GRANT fails locally exactly as it
 would when hosted. The CLI suggests its experimental lighter stack; it is not used in M0 because
 Supabase says its flags and output can still change.
+
+**D-007 · 2026-12-22 · §6, §7.2, §12 M0**: The M0 schema creates the tables the demo data needs
+plus `profiles` and `proposals`: accounts, balance_snapshots, transactions, bills,
+bill_occurrences, incomes, groups, group_members, expenses, expense_shares, settlements. uploads,
+goals, memories, alerts, llm_usage, fx_rates, invites and calendar/push tables arrive by new
+migration in the milestone that first needs them (applied migrations are never edited). Additions
+to §6, each because a later rule can't be built without it:
+- `transactions.amount_minor` is **signed** (negative = money out) and a check ties the sign to
+  `kind`. Kinds are purchase, refund, income, transfer_in/out, settlement_in/out, adjustment.
+  Declined payments and payment requests are never stored, so they can't become spending (§7.1).
+  A card payment is a linked pair of transfers (`transfer_group_id`), never spending (§6).
+- Credit-card fields on accounts (`statement_balance_minor`, close/due day, planned payment): the
+  card bill uses the closed statement, so card purchases are counted once (§6, §7.4).
+- `bill_occurrences` (paid/skipped per due date) and `incomes.pattern`
+  (regular/fixed/irregular/one_time; reliable = regular, fixed, or confirmed).
+- `group_members` has nullable `user_id` (guests), `display_name` and a stable `position` for
+  split tie-breaks; shares and settlements point at members, not users. Profiles are visible only
+  to their owner, so group members see names (on group_members) and nothing else (§2 rule 6).
+- Composite foreign keys (`(account_id, user_id)`, `(member_id, group_id)`, ...) stop a row from
+  being attached to another user's account or another group's member, because plain foreign-key
+  checks ignore row-level security.
+- Every migration revokes all from anon, authenticated and service_role and grants back only
+  select/insert/update/delete to authenticated: Supabase's default privileges still hand out
+  TRUNCATE (which ignores RLS), REFERENCES and TRIGGER even with auto-expose off.
+- `proposals` has `unique (user_id, source_lane, dedupe_key)` and a check that `applied_at` is set
+  exactly when status is applied (apply-once, §2 rule 3).
+- Deleting a user sets `user_id`/`created_by` to null on group rows so other members' balances
+  still add up (§9 Delete everything).
