@@ -15,7 +15,7 @@ try {
     process.stdin.on("end", () => resolve(data));
     setTimeout(() => resolve(data), 2000);
   });
-  const text = raw.replace(/^﻿/, "").trim(); // PowerShell pipes add a byte-order mark
+  const text = (raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw).trim(); // PowerShell pipes add a BOM
   input = text ? JSON.parse(text) : {};
 } catch {
   input = {};

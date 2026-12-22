@@ -3,7 +3,7 @@
 // web page title, login heading and install manifest; API title and prompts; login email.
 // Always restores the original brand.json. Usage: node scripts/brand-rename-check.mjs
 import { spawn, spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -125,6 +125,8 @@ try {
 } finally {
   killTree(server);
   restore();
+  // The test build holds the test name; delete it so lint/typecheck never see it.
+  rmSync(path.join(ROOT, "apps", "web", DIST_DIR), { recursive: true, force: true });
   run("node scripts/gen-email-templates.mjs");
 }
 

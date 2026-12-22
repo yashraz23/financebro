@@ -67,6 +67,20 @@ def next_monthly(after: date, day: int) -> date:
     return candidate if candidate > after else add_months(candidate, 1, day)
 
 
+def due_from(anchor: date, day: int) -> date:
+    """Next due date on `day` of the month, counting the anchor day itself as upcoming.
+
+    History ends the day before the anchor, so an event due on the anchor day belongs to the
+    future; otherwise it would be in neither history nor the upcoming list.
+    """
+    return next_monthly(anchor - timedelta(days=1), day)
+
+
+def local_today(persona: str, now: datetime) -> date:
+    """The persona's own calendar date at instant `now` (seeding passes the real time)."""
+    return now.astimezone(ZoneInfo(PERSONA_TIME_ZONES[persona])).date()
+
+
 def _iso(d: date) -> str:
     return d.isoformat()
 
@@ -232,13 +246,19 @@ class _Builder:
                 txn_id = self.txn(
                     account_id, currency, due, -paid, "purchase", merchant or name, kind, 7
                 )
-                self.occurrence(bill_id, due, paid, "paid", txn_id)
+                self.occurrence(bill_id, currency, due, paid, "paid", txn_id)
                 k += 1
-        self.occurrence(bill_id, next_due, amount, "due", None)
+        self.occurrence(bill_id, currency, next_due, amount, "due", None)
         return bill_id
 
     def occurrence(
-        self, bill_id: str, due: date, amount: int | None, status: str, txn_id: str | None
+        self,
+        bill_id: str,
+        currency: str,
+        due: date,
+        amount: int | None,
+        status: str,
+        txn_id: str | None,
     ) -> None:
         self.data.bill_occurrences.append(
             {
@@ -247,6 +267,7 @@ class _Builder:
                 "bill_id": bill_id,
                 "due_on": due,
                 "amount_minor": amount,
+                "currency": currency,
                 "status": status,
                 "paid_transaction_id": txn_id,
             }
@@ -302,12 +323,14 @@ class _Builder:
         moved = sum(
             t["amount_minor"] for t in self.data.transactions if t["account_id"] == account_id
         )
+        currency = next(a["currency"] for a in self.data.accounts if a["id"] == account_id)
         self.data.balance_snapshots.append(
             {
                 "id": self.new_id("snapshot"),
                 "user_id": self.user_id,
                 "account_id": account_id,
                 "amount_minor": target_end - moved,
+                "currency": currency,
                 "as_of": self.at(self.start, 0),
                 "source": "demo",
             }
@@ -593,7 +616,7 @@ def _devon(b: _Builder) -> None:
     for day in pay_days:
         if b.start <= day < a:
             b.txn(checking, usd, day, 245000, "income", "Arden Logistics payroll", "paycheck", 6)
-    next_pay = min(d for d in (next_monthly(a, 15), next_monthly(a, 31)))
+    next_pay = min(d for d in (due_from(a, 15), due_from(a, 31)))
     b.income(
         "Salary: Arden Logistics",
         245000,
@@ -609,35 +632,35 @@ def _devon(b: _Builder) -> None:
         "housing",
         185000,
         usd,
-        next_monthly(a, 1),
+        due_from(a, 1),
         checking,
         autopay=True,
         merchant="Keystone Home Loans",
     )
-    b.bill("Childcare: Little Acorns", "childcare", 120000, usd, next_monthly(a, 5), checking)
+    b.bill("Childcare: Little Acorns", "childcare", 120000, usd, due_from(a, 5), checking)
     b.bill(
         "Electricity",
         "utilities",
         14200,
         usd,
-        next_monthly(a, 22),
+        due_from(a, 22),
         checking,
         estimate=True,
         merchant="Valley Power",
     )
-    b.bill("Water", "utilities", 5500, usd, next_monthly(a, 10), checking, estimate=True)
-    b.bill("Internet", "utilities", 7000, usd, next_monthly(a, 12), checking, autopay=True)
+    b.bill("Water", "utilities", 5500, usd, due_from(a, 10), checking, estimate=True)
+    b.bill("Internet", "utilities", 7000, usd, due_from(a, 12), checking, autopay=True)
     b.bill(
         "Car insurance",
         "insurance",
         16000,
         usd,
-        next_monthly(a, 18),
+        due_from(a, 18),
         checking,
         autopay=True,
         merchant="Steadfast Auto Insurance",
     )
-    b.bill("Streamly", "subscription", 1599, usd, next_monthly(a, 7), checking, autopay=True)
+    b.bill("Streamly", "subscription", 1599, usd, due_from(a, 7), checking, autopay=True)
 
     days = b.history()
     b.everyday_spending(
@@ -679,7 +702,7 @@ def _devon(b: _Builder) -> None:
         "card_payment",
         everyday_statement,
         usd,
-        next_monthly(a, 15),
+        due_from(a, 15),
         checking,
         card_account_id=everyday,
         pay_history=False,
@@ -689,7 +712,7 @@ def _devon(b: _Builder) -> None:
         "card_payment",
         travel_statement,
         usd,
-        next_monthly(a, 1),
+        due_from(a, 1),
         checking,
         card_account_id=travel,
         pay_history=False,
@@ -730,12 +753,12 @@ def _open_cycle(b: _Builder, card: str, close_day: int) -> int:
     )
 
 
-def _next_estimated_tax_due(after: date) -> date:
+def _next_estimated_tax_due(on_or_after: date) -> date:
     """US federal estimated tax due dates: Jan 15, Apr 15, Jun 15, Sep 15 (SPEC §7.6)."""
-    for year in (after.year, after.year + 1):
+    for year in (on_or_after.year, on_or_after.year + 1):
         for month in (1, 4, 6, 9):
             due = date(year, month, 15)
-            if due > after:
+            if due >= on_or_after:
                 return due
     raise AssertionError("unreachable")
 
@@ -784,13 +807,11 @@ def _rosa(b: _Builder) -> None:
     )
     b.income("Client work (varies)", None, usd, "irregular", None, checking)
 
-    b.bill("Rent", "housing", 145000, usd, next_monthly(a, 1), checking)
-    b.bill("Health insurance", "insurance", 38000, usd, next_monthly(a, 5), checking, autopay=True)
-    b.bill("Canvasly Pro", "subscription", 5499, usd, next_monthly(a, 9), checking, autopay=True)
-    b.bill(
-        "Cloudcrate storage", "subscription", 999, usd, next_monthly(a, 21), checking, autopay=True
-    )
-    b.bill("Phone", "utilities", 4500, usd, next_monthly(a, 17), checking, autopay=True)
+    b.bill("Rent", "housing", 145000, usd, due_from(a, 1), checking)
+    b.bill("Health insurance", "insurance", 38000, usd, due_from(a, 5), checking, autopay=True)
+    b.bill("Canvasly Pro", "subscription", 5499, usd, due_from(a, 9), checking, autopay=True)
+    b.bill("Cloudcrate storage", "subscription", 999, usd, due_from(a, 21), checking, autopay=True)
+    b.bill("Phone", "utilities", 4500, usd, due_from(a, 17), checking, autopay=True)
     b.bill(
         "Federal estimated tax",
         "tax",
@@ -837,7 +858,7 @@ def _walt(b: _Builder) -> None:
         ("State pension", "State pension office", 128000, 1),
         ("Workplace pension", "Marlowe Pension Trust", 87000, 25),
     ):
-        nxt = next_monthly(a, dom)
+        nxt = due_from(a, dom)
         b.income(
             name,
             amount,
@@ -853,31 +874,29 @@ def _walt(b: _Builder) -> None:
                 b.txn(current, eur, paid_on, amount, "income", payer, "pension", 6)
             k += 1
 
-    b.bill("Home insurance", "insurance", 4200, eur, next_monthly(a, 3), current, autopay=True)
+    b.bill("Home insurance", "insurance", 4200, eur, due_from(a, 3), current, autopay=True)
     b.bill(
         "Prescriptions",
         "medical",
         3800,
         eur,
-        next_monthly(a, 8),
+        due_from(a, 8),
         current,
         merchant="Riverside Chemist",
     )
-    b.bill("Newspaper", "subscription", 1599, eur, next_monthly(a, 11), current, autopay=True)
+    b.bill("Newspaper", "subscription", 1599, eur, due_from(a, 11), current, autopay=True)
     b.bill(
         "Electricity",
         "utilities",
         9500,
         eur,
-        next_monthly(a, 14),
+        due_from(a, 14),
         current,
         estimate=True,
         merchant="Shannon Energy",
     )
-    b.bill(
-        "Phone and broadband", "utilities", 4900, eur, next_monthly(a, 19), current, autopay=True
-    )
-    b.bill("Physiotherapy", "medical", 6000, eur, next_monthly(a, 27), current)
+    b.bill("Phone and broadband", "utilities", 4900, eur, due_from(a, 19), current, autopay=True)
+    b.bill("Physiotherapy", "medical", 6000, eur, due_from(a, 27), current)
 
     b.everyday_spending(
         current,
@@ -896,7 +915,7 @@ def _walt(b: _Builder) -> None:
 
 
 _PERSONA_BUILDERS = {"maya": _maya, "devon": _devon, "rosa": _rosa, "walt": _walt}
-_TIME_ZONES = {
+PERSONA_TIME_ZONES = {
     "maya": "America/Chicago",
     "devon": "America/New_York",
     "rosa": "America/Los_Angeles",
@@ -908,7 +927,7 @@ def generate(persona: str, user_id: uuid.UUID, anchor: date, seed: int = DEFAULT
     """All rows for one persona. Pure: same inputs, same rows."""
     if persona not in _PERSONA_BUILDERS:
         raise ValueError(f"unknown persona {persona!r}; choose from {PERSONAS}")
-    builder = _Builder(persona, user_id, anchor, seed, _TIME_ZONES[persona])
+    builder = _Builder(persona, user_id, anchor, seed, PERSONA_TIME_ZONES[persona])
     _PERSONA_BUILDERS[persona](builder)
     return builder.data
 

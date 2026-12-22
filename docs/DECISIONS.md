@@ -137,3 +137,28 @@ is unambiguous. Each one keeps every §10 golden value (checked by hand):
   wake. Render's free tier blocks email ports 465 and 587.
 - M7: most IRS publications online are 2025 editions. The 65+ deduction needs an SSN and joint
   filing for married couples.
+
+**D-011 · 2026-12-22 · §2 rule 6, §5, §14**: Fixes from the end-of-M0 review (spec-reviewer,
+rls-auditor and money-auditor, each finding checked by an adversarial verifier; 9 confirmed, 5
+refuted or duplicates). The migrations weren't on main yet, so they were edited rather than
+patched by new ones:
+- `transactions.expense_id` could point at any expense in any group, because foreign-key checks
+  ignore RLS. The insert/update policies now require the expense to be visible to the caller
+  (a group they belong to). If someone leaves a group, they must clear the link before editing
+  that transaction.
+- Group owners could bind any user to a seat. Owners now add guests only (`user_id is null`), and
+  `user_id` is not updatable through the API. Real people join by claiming a seat with an invite,
+  through a SECURITY DEFINER function, in M4.
+- `groups.created_by` was updatable, and a creator kept seeing a group after leaving it. Only name,
+  kind and simplify_debts are updatable now, and `created_by` grants visibility only until the
+  group's first member exists (new `group_has_members`).
+- `balance_snapshots` and `bill_occurrences` carry `currency` with a composite FK to the
+  account/bill, so an amount can never lose its currency.
+- The edit hook (`guard-edits.mjs`) blocks every env file except `.env.example`, and read denies
+  cover the common env file names. A wildcard read deny would also block `.env.example`, because
+  deny rules win over allow rules.
+- The money boundary test is an allowlist of pure stdlib modules, and it also flags clock reads.
+- Demo data: an event due on the anchor day is now upcoming (it was lost), and seeding uses each
+  persona's own local date.
+- The brand rename check deletes its build folder afterwards, and ESLint ignores `.next*`.
+pgTAP isolation checks: 57 (8 new, each exploit refused plus the legitimate action still allowed).

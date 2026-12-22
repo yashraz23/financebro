@@ -3,14 +3,21 @@
 import json
 import uuid
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from demo.generate import HISTORY_DAYS, PERSONAS, DemoData, generate, generate_test_pair
+from demo.generate import (
+    HISTORY_DAYS,
+    PERSONAS,
+    DemoData,
+    generate,
+    generate_test_pair,
+    local_today,
+)
 
 ANCHOR = date(2026, 12, 22)
 USER = uuid.UUID("00000000-0000-4000-8000-000000000001")
@@ -61,8 +68,18 @@ def _check_invariants(data: DemoData, anchor: date) -> None:
     for e in data.expenses:
         shares = [s["amount_minor"] for s in data.expense_shares if s["expense_id"] == e["id"]]
         assert sum(shares) == e["total_minor"], "shares must add up to the expense total"
+    bills = {b["id"]: b for b in data.bills}
     for bill in data.bills:
-        assert bill["next_due_on"] > anchor, "upcoming bills are in the future"
+        assert bill["next_due_on"] >= anchor, "upcoming bills are today or later"
+        dues = [o for o in data.bill_occurrences if o["bill_id"] == bill["id"]]
+        open_dues = [o for o in dues if o["status"] == "due"]
+        assert len(open_dues) == 1 and open_dues[0]["due_on"] == bill["next_due_on"]
+        assert len({o["due_on"] for o in dues}) == len(dues), "each due date appears once"
+        assert all(o["due_on"] < anchor for o in dues if o["status"] == "paid")
+    for o in data.bill_occurrences:
+        assert o["currency"] == bills[o["bill_id"]]["currency"]
+    for s in data.balance_snapshots:
+        assert s["currency"] == accounts[s["account_id"]]["currency"]
     ids = [r["id"] for _, rows in data.tables() for r in rows if "id" in r]
     assert len(ids) == len(set(ids)), "ids must be unique"
 
@@ -170,6 +187,20 @@ def test_test_pair_shares_one_group() -> None:
     member_users = {m["user_id"] for m in a.group_members}
     assert member_users == {str(USER), str(OTHER)}
     assert len(a.accounts) == 1 and len(b.accounts) == 1
+
+
+def test_a_bill_due_on_the_anchor_day_is_upcoming_not_lost() -> None:
+    anchor = date(2026, 12, 22)  # Devon's electricity is due on the 22nd
+    data = generate("devon", USER, anchor)
+    electricity = next(b for b in data.bills if b["name"] == "Electricity")
+    assert electricity["next_due_on"] == anchor
+
+
+def test_each_persona_gets_their_own_local_today() -> None:
+    now = datetime(2026, 12, 22, 3, 0, tzinfo=UTC)  # 21:00 on Dec 21 in Chicago
+    assert local_today("maya", now) == date(2026, 12, 21)
+    assert local_today("walt", now) == date(2026, 12, 22)
+    assert local_today("rosa", now) == date(2026, 12, 21)
 
 
 def test_unknown_persona_is_refused() -> None:

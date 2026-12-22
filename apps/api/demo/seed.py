@@ -21,7 +21,14 @@ from sqlalchemy import Connection, text
 
 from core.admin_db import get_admin_engine
 from core.config import get_settings
-from demo.generate import PERSONAS, DemoData, Row, generate, generate_test_pair
+from demo.generate import (
+    PERSONAS,
+    DemoData,
+    Row,
+    generate,
+    generate_test_pair,
+    local_today,
+)
 
 # Fixed, public, local-only passwords (the guard below refuses anything but the local stack).
 DEMO_PASSWORD = "demo-pass-1"  # noqa: S105  (documented in README.md)
@@ -111,7 +118,8 @@ def _ensure_local_api_user_password(conn: Connection) -> None:
 
 def seed(*, if_empty: bool = False, reset: bool = False, anchor: date | None = None) -> None:
     _guard()
-    anchor = anchor or date.today()
+    # Each persona's "today" is their own local date, so no demo transaction lands in their future.
+    now = datetime.now(UTC)
     engine = get_admin_engine()
     all_emails = [*PERSONA_EMAILS.values(), *TEST_EMAILS]
 
@@ -133,19 +141,20 @@ def seed(*, if_empty: bool = False, reset: bool = False, anchor: date | None = N
             continue
         new_id = _create_user(email)
         with engine.begin() as conn:
-            _write(conn, new_id, generate(persona, new_id, anchor))
+            persona_anchor = anchor or local_today(persona, now)
+            _write(conn, new_id, generate(persona, new_id, persona_anchor))
         created.append(email)
 
     if not any(existing[e] for e in TEST_EMAILS):
         a_id, b_id = _create_user(TEST_EMAILS[0]), _create_user(TEST_EMAILS[1])
-        a_data, b_data = generate_test_pair(a_id, b_id, anchor)
+        a_data, b_data = generate_test_pair(a_id, b_id, anchor or now.date())  # test pair is UTC
         with engine.begin() as conn:
             _write(conn, a_id, a_data)
             _write(conn, b_id, b_data)
         created.extend(TEST_EMAILS)
 
     if created:
-        print(f"created {', '.join(created)} (password: {DEMO_PASSWORD}, anchor {anchor})")
+        print(f"created {', '.join(created)} (password: {DEMO_PASSWORD})")
     else:
         print("all demo and test users already exist")
 

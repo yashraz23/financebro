@@ -39,7 +39,10 @@ disagree. The app's name lives only in `brand.json`.
   grant only what's needed to `authenticated`, `(select auth.uid())` policies, composite FKs to
   the owner. `supabase/tests/rls_catalog.test.sql` fails CI otherwise. Add rows for it to
   `rls_isolation.test.sql`, and any new id route to `OTHER_USERS_ID` in `tests/test_isolation_http.py`.
-- Never edit a migration that exists on `origin/main` (a hook blocks it). Add a new one.
+- Never edit a migration that exists on `origin/main`, or any env file except `.env.example`
+  (`.claude/hooks/guard-edits.mjs` blocks both). Add a new migration instead.
+- Foreign keys ignore RLS: any column that points at another table needs a composite FK to the
+  owner/group or a policy check that the caller can see the target (see DECISIONS D-011).
 - Ask before pushing, opening or merging a PR, deploying, or any Supabase command with `--remote`.
 - Log every divergence from SPEC.md in `docs/DECISIONS.md` (D-NNN · date · section).
 

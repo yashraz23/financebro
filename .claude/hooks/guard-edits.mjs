@@ -1,5 +1,6 @@
-// PreToolUse hook (SPEC §14): blocks edits to migrations that are already applied.
-// "Applied" means the file exists on origin/main (falls back to main if there is no remote).
+// PreToolUse hook (SPEC §14) for Edit/Write/MultiEdit/NotebookEdit. Blocks:
+// 1. any env file (.env, .env.local, .env.production, ...) except .env.example (names only);
+// 2. migrations that are already applied, meaning the file exists on origin/main (or main).
 // Exit 2 blocks the tool call and shows stderr to Claude.
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -16,8 +17,9 @@ const raw = await new Promise((resolve) => {
 
 let filePath = "";
 try {
-  // Strip a UTF-8 byte-order mark (PowerShell pipes add one) before parsing.
-  const input = JSON.parse(raw.replace(/^﻿/, ""));
+  // PowerShell pipes add a UTF-8 byte-order mark; drop it before parsing.
+  const text = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
+  const input = JSON.parse(text);
   filePath = input?.tool_input?.file_path || input?.tool_input?.notebook_path || "";
 } catch {
   process.exit(0);
@@ -26,6 +28,17 @@ if (!filePath) process.exit(0);
 
 // On Windows the path arrives with backslashes; compare as repo-relative POSIX paths.
 const rel = path.relative(ROOT, path.resolve(ROOT, filePath)).split(path.sep).join("/");
+const base = path.posix.basename(rel);
+
+if (/^\.env/.test(base) && base !== ".env.example") {
+  process.stderr.write(
+    `${rel} is an env file and may hold secrets. Claude never edits env files: local ones are ` +
+      "written by `node scripts/env.mjs`; hosted values live in Vercel/Render. Only .env.example " +
+      "(names, no values) is editable.\n",
+  );
+  process.exit(2);
+}
+
 if (!rel.startsWith("supabase/migrations/")) process.exit(0);
 
 function listOn(ref) {

@@ -9,6 +9,8 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    // Any other Next build output (scripts/brand-rename-check.mjs builds into .next-brand-check).
+    ".next*/**",
     "out/**",
     "build/**",
     "next-env.d.ts",
