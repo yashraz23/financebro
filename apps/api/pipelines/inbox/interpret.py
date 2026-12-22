@@ -58,6 +58,7 @@ MONEY_OUT = frozenset({"purchase", "transfer_out"})
 # 8+ digits, optionally split by single spaces or dashes ("4111 1111 1111 1234"), and IBANs.
 # Dots and commas are left alone so amounts like "1.234.567,89" survive.
 _LONG_NUMBER = re.compile(r"(?<!\d)\d(?:[ -]?\d){7,}(?!\d)")
+_MARKER = re.compile(r"[^\d\s.,'+\-()\u2019\u2212]")  # a currency symbol or code
 _IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}\b")
 
 
@@ -175,9 +176,10 @@ def _amount(
 ) -> tuple[int | None, str | None, bool]:
     parsed = parse_amount_text(text, reader_currency)
     if parsed is None and reader_currency is None and ctx.home_currency:
-        # "$23.40" with no code: the user's own currency is the likely one, but say it's a guess.
+        # "$23.40" with no code, from someone whose own currency uses "$": theirs is the likely
+        # one, and the card shows it. A bare "23.40" with no symbol at all is a real guess.
         parsed = parse_amount_text(text, ctx.home_currency)
-        if parsed is not None:
+        if parsed is not None and not _MARKER.search(text or ""):
             unsure.add("currency")
     if parsed is None or parsed.minor == 0:
         unsure.add("amount")

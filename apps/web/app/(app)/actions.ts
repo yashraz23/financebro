@@ -89,3 +89,62 @@ export async function onboard(input: Record<string, unknown>): Promise<ActionRes
     return null;
   });
 }
+
+// ---- Inbox (SPEC §7.1): the user confirms, normal code applies each proposal once ----------
+
+export type ConfirmInput = {
+  account_id: string;
+  kind?: "purchase" | "refund" | "transfer_in" | "transfer_out";
+  amount_minor?: number;
+  merchant?: string;
+  occurred_on?: string;
+  replace_hold_id?: string;
+};
+
+export async function confirmProposal(
+  id: string,
+  input: ConfirmInput,
+): Promise<ActionResult<{ transaction_id: string }>> {
+  const result = await withSession((token) =>
+    apiPost<{ transaction_id: string }>(`/proposals/${encodeURIComponent(id)}/confirm`, token, input),
+  );
+  if (result.ok) refresh();
+  return result;
+}
+
+export async function discardProposal(id: string): Promise<ActionResult<null>> {
+  const result = await withSession(async (token) => {
+    await apiPost(`/proposals/${encodeURIComponent(id)}/discard`, token, {});
+    return null;
+  });
+  if (result.ok) refresh();
+  return result;
+}
+
+export async function discardUpload(id: string): Promise<ActionResult<null>> {
+  const result = await withSession(async (token) => {
+    await apiPost(`/uploads/${encodeURIComponent(id)}/discard`, token, {});
+    return null;
+  });
+  if (result.ok) refresh();
+  return result;
+}
+
+export async function answerHold(id: string, wentThrough: boolean): Promise<ActionResult<null>> {
+  const result = await withSession(async (token) => {
+    await apiPost(`/holds/${encodeURIComponent(id)}`, token, { went_through: wentThrough });
+    return null;
+  });
+  if (result.ok) refresh();
+  return result;
+}
+
+export async function addAccount(input: {
+  name: string;
+  type: "checking" | "savings" | "cash" | "credit_card";
+  currency: string;
+}): Promise<ActionResult<{ id: string }>> {
+  const result = await withSession((token) => apiPost<{ id: string }>("/accounts", token, input));
+  if (result.ok) refresh();
+  return result;
+}

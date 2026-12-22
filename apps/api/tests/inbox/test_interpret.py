@@ -126,10 +126,21 @@ def test_zero_amount_stays_blank() -> None:
     assert one(read(amount_text="$0.00"))["amount_minor"] is None
 
 
-def test_missing_currency_uses_home_currency_but_says_so() -> None:
-    p = one(read(currency=None))
+def test_a_shared_symbol_matching_home_currency_is_not_flagged() -> None:
+    p = one(read(currency=None))  # "$23.40" for someone whose money is in dollars
+    assert (p["amount_minor"], p["currency"]) == (2340, "USD")
+    assert "currency" not in p["unsure_about"]
+
+
+def test_a_bare_number_uses_home_currency_but_says_so() -> None:
+    p = one(read(amount_text="23.40", currency=None))
     assert (p["amount_minor"], p["currency"]) == (2340, "USD")
     assert "currency" in p["unsure_about"]
+
+
+def test_a_shared_symbol_that_doesnt_fit_home_currency_stays_blank() -> None:
+    p = one(read(amount_text="¥1,200", currency=None))  # yen or yuan? not dollars, anyway
+    assert (p["amount_minor"], p["currency"]) == (None, None)
 
 
 def test_shared_symbol_without_any_currency_stays_blank() -> None:

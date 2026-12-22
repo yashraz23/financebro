@@ -62,3 +62,10 @@ export function parseAmountToMinor(
   if (!Number.isSafeInteger(value)) return null;
   return negative ? -value : value;
 }
+
+/** 2340 USD -> "23.40" for an editable input (string operations only, no float division). */
+export function minorToInput(minor: number, currency: string): string {
+  const digits = fractionDigits(currency);
+  const text = String(Math.abs(Math.trunc(minor))).padStart(digits + 1, "0");
+  return digits === 0 ? text : `${text.slice(0, -digits)}.${text.slice(-digits)}`;
+}
