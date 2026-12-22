@@ -75,6 +75,7 @@ const { result } = concurrently(
     { command: "pnpm --filter web dev", name: "web", prefixColor: "yellow" },
     { command: "uv run uvicorn main:app --reload --port 8000", name: "api", cwd: apiDir, prefixColor: "cyan" },
   ],
-  { killOthersOn: ["failure"], prefix: "name" },
+  // Next restarts itself when next.config.ts changes; let it come back instead of stopping everything.
+  { killOthersOn: ["failure"], prefix: "name", restartTries: 2, restartDelay: 1000 },
 );
 result.catch(() => process.exit(1));

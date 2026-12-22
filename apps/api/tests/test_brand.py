@@ -18,7 +18,7 @@ def test_prompts_fill_the_app_name_from_brand_json() -> None:
 
 def test_renaming_changes_every_prompt() -> None:
     other = Brand(
-        name="Pocket Pilot", short_name="Pilot", tagline="Fly your money.", support_email=""
+        name="Harbor Ledger", short_name="Harbor", tagline="Steady money.", support_email=""
     )
     rendered = render("Hi from {app_name}. {tagline}", other)
-    assert rendered == "Hi from Pocket Pilot. Fly your money."
+    assert rendered == "Hi from Harbor Ledger. Steady money."
