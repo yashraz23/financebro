@@ -1,0 +1,7 @@
+packages:
+  - apps/web
+
+# pnpm 11 refuses dependency build scripts unless approved here (docs/DECISIONS.md).
+# supabase: its postinstall downloads the CLI binary.
+allowBuilds:
+  supabase: true

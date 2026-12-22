@@ -51,3 +51,15 @@ email code login (which works inside an installed app, unlike magic links) is ad
   `[local_smtp]` (Mailpit). Pinned as a root dev dependency.
 - Next.js 16 uses `proxy.ts`, not `middleware.ts`. TypeScript is pinned to 6.0.x because the
   ESLint packages Next uses don't accept TypeScript 7.
+
+**D-006 · 2026-12-21 · §6, §12 M0**: The local stack (Supabase CLI 3.7.0, Postgres 17.12) already
+signs login tokens with **ES256** and serves the key at `/auth/v1/.well-known/jwks.json`, so local
+matches hosted and no `signing_keys_path` is configured. Checked by creating a user, signing in with
+a password, and decoding the token: `alg=ES256`, `iss=http://127.0.0.1:54321/auth/v1`,
+`aud=authenticated`, `role=authenticated`. The API never trusts HS256. CLI issue #4751 reported
+local keys being regenerated, so the API refetches the key set when it sees an unknown `kid`.
+Local services: only Postgres, Auth, the Kong gateway and Mailpit run. The Data API, realtime,
+studio, storage, edge functions and analytics are off in `config.jsonc`, and login works without
+the Data API. `auto_expose_new_tables` is `false`, so a missing GRANT fails locally exactly as it
+would when hosted. The CLI suggests its experimental lighter stack; it is not used in M0 because
+Supabase says its flags and output can still change.

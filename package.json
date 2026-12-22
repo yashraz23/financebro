@@ -1,0 +1,15 @@
+{
+  "name": "root",
+  "private": true,
+  "packageManager": "pnpm@11.29.1",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "prepare": "git config core.hooksPath .githooks",
+    "supabase": "supabase"
+  },
+  "devDependencies": {
+    "supabase": "3.7.0"
+  }
+}
