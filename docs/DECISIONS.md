@@ -211,3 +211,35 @@ rule parsing, now closed: yearly `MM-DD` and `anchor_date` must be exact ASCII `
 limit: a partial refund must be recorded as its own expense (as the contract says). Reusing the
 purchase's expense id takes off the whole share, so the layer that writes refunds (M3/M4) must
 enforce it.
+
+**D-015 · 2026-12-22 · §6, §7.0, §7.4, §8, §11 (M2)**: The Runway.
+- `/runway` reads the caller's rows through RLS (`services/runway.py`) and computes everything
+  with `money/`; the web app only formats and positions numbers (the what-if line too).
+- Bill payments are left out of everyday spending by their `bill_occurrences.paid_transaction_id`
+  link: bills are already on the line. Without this, Maya's spend read $52/day, not ~$22.
+- Bills paid from a savings or other non-cash account stay off the cash line and are listed
+  ("paid from another account"): savings never rescue or burden the line (SPEC §7.4). Rosa's
+  estimated tax is paid from her Tax set-aside.
+- Cash accounts and items in a currency other than the home currency are listed, not converted.
+  FX rates (an `fx_rates` table plus a fetch job) come later; the money core already converts
+  exactly.
+- "Updated N days ago" = the newest data across cash accounts (a snapshot or a later transaction).
+  A quiet account isn't stale.
+- With under 14 days of history the forecast uses `profiles.daily_spend_estimate_minor` (new
+  migration) and is labelled rough; with no estimate it says so instead of guessing.
+- Onboarding needs only the 18+ answer; everything else is skippable. With no currency, nothing
+  with money in it is created (SPEC §2 rule 8).
+- Entries for now/today use the database clock (the clock balance snapshots use), so an entry
+  always lands after a same-day correction; host and Docker clocks drifted in testing.
+- Status badges: the word plus an outline and marker in the status color, on the board's own
+  background. Trouble red as a text background on asphalt is under WCAG AA, so color is the accent,
+  never the carrier.
+- The chart draws at its container's real width (no letterboxing on a 390px phone) and only a
+  what-if animates. On phones the board puts amounts under names, and a test fails if any page
+  scrolls sideways at 390px for any demo person.
+- Demo data: Maya ends with $0 cash and ~$22/day spending so her Runway reads like the SPEC §8
+  board end to end.
+- Deployment is prepared but not executed (`apps/api/Dockerfile`, `render.yaml`,
+  `docs/DEPLOY.md`): creating the hosted Supabase, Render and Vercel projects needs Yash's
+  accounts, and the API image runs with access logs off. `demo.seed` reaches a hosted project only
+  when `DEMO_SEED_REMOTE_HOST` names its exact host, and never touches a hosted `api_user` password.

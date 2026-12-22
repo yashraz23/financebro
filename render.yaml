@@ -1,0 +1,19 @@
+# Render blueprint for the API (SPEC §11). Secrets are set in the Render dashboard, never here.
+services:
+  - type: web
+    name: api
+    runtime: docker
+    plan: free # beta only; move to an always-on plan before strangers use it (SPEC §11)
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: false # deploys are an explicit step (SPEC §14: ask before deploying)
+    envVars:
+      - key: ENV
+        value: production
+      - key: SUPABASE_URL
+        sync: false
+      - key: DATABASE_URL # api_user through the Supabase session pooler (port 5432), sslmode=require
+        sync: false
+      - key: WEB_ORIGIN # the Vercel URL, for CORS
+        sync: false

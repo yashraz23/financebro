@@ -14,6 +14,7 @@ disagree. The app's name lives only in `brand.json`.
 - Database: `pnpm exec supabase migration new <name>`, `pnpm db:reset`, `pnpm db:test` (pgTAP)
 - Demo data: `uv run python -m demo.seed --reset` (in apps/api; local stack only)
 - Brand: `pnpm check:brand` (no hard-coded name), `pnpm brand:rename-check` (rename works)
+- Deploy: `docs/DEPLOY.md` (Supabase, Render via `render.yaml`, Vercel). Ask before any deploy.
 
 ## Rules that can't bend (SPEC §2)
 

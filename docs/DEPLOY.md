@@ -1,0 +1,96 @@
+# Deploying the beta
+
+Free tiers, private beta only (SPEC §11). Supabase hosts the database and login, Render the API,
+Vercel the web app. Everything below needs Yash's accounts; nothing deploys automatically.
+
+Before anyone outside the team can sign up, the hosted project needs a real email provider:
+Supabase's built-in email only delivers to project team members, 2 per hour (DECISIONS D-010).
+
+## 1. Supabase (database and login)
+
+1. Create a project (free plan) in the region closest to the beta testers. Save the database
+   password in a password manager.
+2. **Settings → API Keys:** note the publishable key (`sb_publishable_...`) and the secret key
+   (`sb_secret_...`). The secret key never goes into Vercel or Render.
+3. **Settings → JWT Keys:** make sure the current signing key is asymmetric (ES256 or RS256). The
+   API refuses HS256 (DECISIONS D-006).
+4. **Settings → Data API:** turn it off. The browser only uses Supabase to sign in (DECISIONS D-005).
+5. Push the schema from this repo (it asks before touching the hosted project):
+
+   ```powershell
+   pnpm exec supabase login
+   pnpm exec supabase link --project-ref <project-ref>
+   pnpm exec supabase db push --remote
+   ```
+
+6. **SQL editor:** give the API's login role a strong password (it has none until you do):
+
+   ```sql
+   alter role api_user with password '<long random password>';
+   ```
+
+7. **Authentication → URL configuration:** Site URL `https://<web>.vercel.app`; redirect URL
+   `https://<web>.vercel.app/auth/confirm`.
+8. **Authentication → Emails:** confirmation subject "Confirm your email address"; paste the body
+   of `supabase/templates/confirmation.html` (run `node scripts/gen-email-templates.mjs` first; it
+   carries the app name from `brand.json`).
+9. **Authentication → SMTP:** your email provider's SMTP settings, then raise the email rate limit.
+10. **Authentication → Attack protection:** turn on CAPTCHA before the M4 beta (SPEC §9).
+
+## 2. Render (API)
+
+1. **New → Blueprint**, pick this repo; it reads `render.yaml` (Docker, free plan, manual deploys).
+2. Set the environment variables:
+
+   | Name | Value |
+   |---|---|
+   | `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
+   | `DATABASE_URL` | `postgresql+psycopg://api_user.<project-ref>:<password>@<pooler-host>:5432/postgres?sslmode=require` |
+   | `WEB_ORIGIN` | `https://<web>.vercel.app` |
+
+   Use the **session pooler** host from Supabase's Connect panel (port 5432): Render has no
+   outbound IPv6, and the pooler's transaction mode can't hold the per-request role switch's
+   prepared statements (DECISIONS D-005). The user is `api_user.<project-ref>`.
+3. **Manual Deploy**, then open `https://<api>.onrender.com/health`, which should answer
+   `{"status":"ok"}`. The free instance sleeps after 15 idle minutes; the web app shows
+   "Waking up, about a minute" meanwhile.
+
+## 3. Vercel (web)
+
+1. **Add New → Project**, import this repo. Root directory `apps/web`; framework Next.js. Keep
+   "Include files outside the root directory" on (the app reads the repo-root `brand.json`).
+2. Environment variables:
+
+   | Name | Value |
+   |---|---|
+   | `NEXT_PUBLIC_SUPABASE_URL` | `https://<project-ref>.supabase.co` |
+   | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | the publishable key |
+   | `API_URL` | `https://<api>.onrender.com` |
+   | `NEXT_PUBLIC_API_URL` | `https://<api>.onrender.com` |
+
+3. Deploy. Vercel Hobby is for personal, non-commercial use; budget Pro before launch (D-010).
+
+## 4. Demo people (optional, for the M2 phone check)
+
+The seeder refuses anything but the local stack unless you name the hosted host on purpose. Run
+it from your machine with the hosted values in the shell only (never in a committed file):
+
+```powershell
+cd apps/api
+$env:SUPABASE_URL = "https://<project-ref>.supabase.co"
+$env:SUPABASE_SECRET_KEY = "<secret key>"
+$env:ADMIN_DATABASE_URL = "postgresql+psycopg://postgres.<project-ref>:<db password>@<pooler-host>:5432/postgres?sslmode=require"
+$env:ENV = "production"
+$env:DEMO_SEED_REMOTE_HOST = "<project-ref>.supabase.co"
+uv run python -m demo.seed
+```
+
+It creates `maya|devon|rosa|walt@demo.test` (password `demo-pass-1`). Remove them before real
+testers arrive, or keep them only on a separate demo project (the public demo comes in M8).
+
+## 5. Smoke test on a real phone
+
+- Open the Vercel URL, sign up, confirm the email, finish the four onboarding steps, see the Runway.
+- Sign in as each demo person: the Runway reads sensibly (statuses in words, no sideways scroll).
+- Type "$400 flight in 12 days" and press Bend the line: the line bends, statuses may flip.
+- Render logs show startup lines only, no request lines (SPEC §9).

@@ -10,6 +10,7 @@ the password in DEMO_PASSWORD. Refuses to run unless ENV is local/test and Supab
 
 import argparse
 import json
+import os
 import sys
 import uuid
 from datetime import UTC, date, datetime
@@ -42,10 +43,17 @@ TEST_EMAILS = ("test-a@example.test", "test-b@example.test")
 
 
 def _guard() -> None:
+    """Local stack by default. A hosted project only when DEMO_SEED_REMOTE_HOST names its exact
+    host (docs/DEPLOY.md), so demo users can't be written to the wrong database by accident."""
     s = get_settings()
     host = urlparse(s.supabase_url).hostname
-    if s.env not in ("local", "test") or host not in ("127.0.0.1", "localhost"):
-        sys.exit("demo.seed only runs against the local stack (ENV=local, Supabase on localhost)")
+    local = s.env in ("local", "test") and host in ("127.0.0.1", "localhost")
+    allowed_remote = os.environ.get("DEMO_SEED_REMOTE_HOST")
+    if not local and (not allowed_remote or allowed_remote != host):
+        sys.exit(
+            "demo.seed only runs against the local stack. To seed a hosted project on purpose, set "
+            f"DEMO_SEED_REMOTE_HOST={host} (see docs/DEPLOY.md)."
+        )
     if not s.supabase_secret_key:
         sys.exit("SUPABASE_SECRET_KEY is missing: run `node scripts/env.mjs` at the repo root")
 
@@ -124,7 +132,8 @@ def seed(*, if_empty: bool = False, reset: bool = False, anchor: date | None = N
     all_emails = [*PERSONA_EMAILS.values(), *TEST_EMAILS]
 
     with engine.begin() as conn:
-        _ensure_local_api_user_password(conn)
+        if urlparse(get_settings().supabase_url).hostname in ("127.0.0.1", "localhost"):
+            _ensure_local_api_user_password(conn)  # never touch a hosted api_user password
         existing = {email: _find_user(conn, email) for email in all_emails}
 
     if if_empty and existing[PERSONA_EMAILS["maya"]]:
