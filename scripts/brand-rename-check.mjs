@@ -20,11 +20,15 @@ const DIST_DIR = ".next-brand-check"; // keeps the test brand out of the real .n
 const buildEnv = { ...process.env, NEXT_DIST_DIR: DIST_DIR };
 
 const original = readFileSync(BRAND_FILE, "utf8");
+// next build with a custom distDir rewrites tsconfig.json to include that folder; put it back too.
+const TSCONFIG = path.join(ROOT, "apps", "web", "tsconfig.json");
+const originalTsconfig = readFileSync(TSCONFIG, "utf8");
 const results = [];
 
 // Put brand.json back even if the run is interrupted (Ctrl+C, a crash, process.exit).
 const restore = () => {
   if (readFileSync(BRAND_FILE, "utf8") !== original) writeFileSync(BRAND_FILE, original);
+  if (readFileSync(TSCONFIG, "utf8") !== originalTsconfig) writeFileSync(TSCONFIG, originalTsconfig);
 };
 process.on("exit", restore);
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {

@@ -35,7 +35,8 @@ function* walk(dir) {
     const full = path.join(dir, entry);
     const st = statSync(full);
     if (st.isDirectory()) {
-      if (!SKIP_DIRS.has(entry)) yield* walk(full);
+      // .next, .next-brand-check and any other Next build output is generated, not source.
+      if (!SKIP_DIRS.has(entry) && !entry.startsWith(".next")) yield* walk(full);
     } else if (!SKIP_FILES.has(entry) && EXTENSIONS.has(path.extname(entry).toLowerCase())) {
       yield full;
     }
