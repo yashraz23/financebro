@@ -5,3 +5,9 @@ packages:
 # supabase: its postinstall downloads the CLI binary.
 allowBuilds:
   supabase: true
+  # Denied as create-next-app 16.5.3 sets them: not needed for dev, build or tests.
+  sharp: false
+  unrs-resolver: false
+
+# pnpm 11's minimumReleaseAge (1 day) stays on: pin versions at least a day old rather than
+# adding exclusions.

@@ -7,9 +7,14 @@
   },
   "scripts": {
     "prepare": "git config core.hooksPath .githooks",
-    "supabase": "supabase"
+    "dev": "node scripts/dev.mjs",
+    "env:local": "node scripts/env.mjs",
+    "supabase": "supabase",
+    "db:reset": "supabase db reset",
+    "db:test": "supabase test db"
   },
   "devDependencies": {
+    "concurrently": "10.1.0",
     "supabase": "3.7.0"
   }
 }

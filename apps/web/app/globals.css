@@ -1,0 +1,56 @@
+@import "tailwindcss";
+
+/* Design tokens from SPEC §8. The full design system lands in M2. */
+:root {
+  --asphalt: #1e2326;
+  --concrete: #e7eaea;
+  --marking-white: #f7f9f8;
+  --sign-yellow: #ffc400;
+  --sky: #7cb7d9;
+  --clear: #2e9e6b;
+  --trouble: #e5483b;
+
+  --background: var(--concrete);
+  --foreground: var(--asphalt);
+  --card: var(--marking-white);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: var(--asphalt);
+    --foreground: var(--marking-white);
+    --card: #2a3034;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-sign-yellow: var(--sign-yellow);
+  --color-asphalt: var(--asphalt);
+  --color-sky: var(--sky);
+  --color-clear: var(--clear);
+  --color-trouble: var(--trouble);
+  --font-sans: var(--font-b612);
+  --font-mono: var(--font-b612-mono);
+}
+
+html {
+  font-size: 16px;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-b612), system-ui, sans-serif;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
