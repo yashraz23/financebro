@@ -91,3 +91,49 @@ to §6, each because a later rule can't be built without it:
   exactly when status is applied (apply-once, §2 rule 3).
 - Deleting a user sets `user_id`/`created_by` to null on group rows so other members' balances
   still add up (§9 Delete everything).
+
+**D-008 · 2026-12-22 · §4**: Tooling settled while building M0:
+- **TypeScript 6.0.3**, not 7: `eslint-config-next` 16.5.3 and typescript-eslint declare
+  `typescript <6.1`. **ESLint 9.39** rather than the template's 10, because the import, jsx-a11y
+  and react plugins Next pulls in only accept up to 9 (`pnpm peers check` is clean).
+- pnpm 11's 1-day `minimumReleaseAge` stays on. Versions are pinned at least a day old rather than
+  excluded (supabase-js 2.120.1, not 2.121.0, which was published that day).
+- **Cache Components stays on** (the Next 16 default). Session reads sit behind `<Suspense>` and
+  call `await connection()` first, because token expiry reads the clock, which prerendering
+  refuses. `/` builds as a partial prerender.
+- The login email template is generated from brand.json on `pnpm install` (the `prepare` script)
+  as well as by `pnpm dev`, because every Supabase CLI command, even `stop`, fails if the template
+  file in `config.jsonc` is missing.
+- Python 3.13 via uv (LangGraph's supported range; the machine's 3.14 is not used). Sync FastAPI
+  routes with sync SQLAlchemy + psycopg 3 in M0; PyJWT's key client is synchronous anyway.
+- FastAPI 0.168 nests included routers, so tests list routes from the OpenAPI schema.
+- `pnpm dev` keeps the web server restarting itself when `next.config.ts` changes.
+
+**D-009 · 2026-12-22 · §7.4, §10 (SPEC v2.2)**: Money rules the spec left open, settled now so M1
+is unambiguous. Each one keeps every §10 golden value (checked by hand):
+- Forecast status uses **end-of-day balances**, and "below" means strictly less than.
+  Checking after each step would make the base golden case Trouble (−$2 before payday lands).
+- Daily spend = `ceil(net spend ÷ min(56, days of history))`, needing at least 14 days. Rounding
+  up is the cautious choice, and the line stays in whole cents.
+- Cautious spend = nearest-rank p80 of 7-day blocks back from yesterday, `max(expected, ...)`.
+- Card purchases count in daily spend; the card bill is only the closed, unpaid statement.
+- `forecast()` takes dated events. Repeat rules are expanded separately; monthly rules clamp to
+  the month's last day without drifting.
+- Per-bill window: "next" = next event on a strictly later day; same-day bills share a window;
+  no next event runs to day 35.
+- Still to settle in M1, with recommendations in the M0 review: FX rate source and rounding
+  (`Decimal`, half-even, rates fetched outside `money/` into an `fx_rates` table), split
+  validation (percentages in basis points summing to 10,000), and the minor-unit table for
+  0- and 3-decimal currencies (added in M0 as `money/currency.py`).
+
+**D-010 · 2026-12-22 · §4, §7.6, §11 (SPEC v2.2)**: Facts for later milestones, checked on
+2026-12-21, recorded so they aren't rediscovered:
+- M2: Supabase's built-in email only reaches team members (2 per hour), so set up a real email
+  provider before any beta tester signs up. Render must reach the database through the pooler in
+  session mode (no outbound IPv6). Vercel Hobby is non-commercial use only.
+- M3: `google/gemini-3.1-flash-lite` has no strict zero-retention provider. Choose the reader by
+  score among strict-ZDR image models, or accept Google's safety retention and disclose it.
+- M5: pg_net times out after 2 s with no retry, while a free Render API takes about 1 min to
+  wake. Render's free tier blocks email ports 465 and 587.
+- M7: most IRS publications online are 2025 editions. The 65+ deduction needs an SSN and joint
+  filing for married couples.

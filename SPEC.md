@@ -1,7 +1,8 @@
 # FinanceBro: build spec
 
 **For:** Claude Code, building this repo with Yash
-**Status:** v2.1, December 21, 2026. Built for everyone. FinanceBro is the working name
+**Status:** v2.2, December 22, 2026. Built for everyone. FinanceBro is the working name
+**Changes in v2.2:** corrections from the milestone 0 review (stack facts checked December 21, 2026, and gaps in the money rules). Each one is marked *(v2.2)* and explained in `docs/DECISIONS.md`.
 **Definition of done:** section 12. Build one milestone at a time and stop after each one.
 
 ---
@@ -132,12 +133,12 @@ LangGraph can pause a run and wait for approval with `interrupt()`. We don't use
 
 | Part | Choice |
 |---|---|
-| Web | Next.js 16 (App Router), TypeScript strict, Tailwind, Motion for animation |
+| Web | Next.js 16 (App Router, `proxy.ts` not `middleware.ts`, Cache Components on), TypeScript strict pinned to 6.0.x (Next's ESLint packages reject TS 7), Tailwind, Motion for animation *(v2.2)* |
 | API | Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2, managed with `uv` |
 | Agents | LangChain + LangGraph (current stable 1.x) |
 | Models | OpenRouter, one config file |
 | Database, login, files | Supabase: Postgres, Auth, Storage, pgvector |
-| Migrations | SQL files through the Supabase CLI, so access policies live next to tables |
+| Migrations | SQL files through the Supabase CLI (v3: local by default, `--remote` for hosted), so access policies live next to tables *(v2.2)* |
 | Tests | pytest + Hypothesis, Vitest, Playwright |
 | Notifications | In-app always, web push, optional email |
 
@@ -150,9 +151,9 @@ Check current docs before using a library API, and pin versions in the lockfiles
 | Role | Start with | Notes |
 |---|---|---|
 | `coach` | `qwen/qwen3.8-27b` | Known to work with our tools. Turn hidden reasoning off and set `max_tokens` to 4000, or it can return blank answers |
-| `reader` | `google/gemini-3.1-flash-lite` | Must support images. Pick the final model by score on our own screenshot set |
+| `reader` | `google/gemini-3.1-flash-lite` | Must support images. Pick the final model by score on our own screenshot set. *(v2.2)* No provider serves this model with strict zero data retention (Google keeps flagged prompts up to 90 days), so at M3 either choose a strict-ZDR model that reads images or accept that retention and say so on the privacy page |
 | `writer` | Same as `coach` | Alert wording and memory extraction |
-| `judge` | `openai/gpt-oss-120b` | Used by evals and the Skeptic. Different model family from the Coach on purpose |
+| `judge` | `openai/gpt-oss-120b` | Used by evals and the Skeptic. Different model family from the Coach on purpose. Its reasoning can't be turned off, so set effort `low` and a larger `max_tokens` *(v2.2)* |
 
 Send `provider: {"zdr": true, "data_collection": "deny"}` on **every** OpenRouter request, so prompts only go to providers with zero data retention. If no such provider exists for a model, choose another model. This setting doesn't cover web search tools, so never put personal details in a search query.
 
@@ -169,6 +170,9 @@ financebro/
 ├── README.md
 ├── .env.example              # names only, no values
 ├── brand.json                # app name, tagline, support email
+├── docs/DECISIONS.md         # every divergence from this spec, with the reason (v2.2)
+├── .claude/                  # settings, hooks, review agents (v2.2)
+├── scripts/                  # one-command dev, brand checks, email templates (v2.2)
 ├── apps/
 │   ├── web/                  # Next.js
 │   └── api/
@@ -177,13 +181,13 @@ financebro/
 │       ├── pipelines/        # inbox, night_watch
 │       ├── routes/
 │       └── config/models.yaml
-├── supabase/migrations/
+├── supabase/                 # config.jsonc, migrations/, tests/ (pgTAP)
 ├── evals/                    # datasets, runners, reports
 ├── knowledge/irs/            # source list + fetch script
 └── private/                  # gitignored
 ```
 
-**The app name comes from `brand.json` everywhere users see it:** screens, emails, notifications, the install name and the Coach's prompts. Never type it directly into code. Don't use it in database tables, storage keys or API routes either, so a rename never needs a migration. Add a test that fails if the name appears in `apps/` source files.
+**The app name comes from `brand.json` everywhere users see it:** screens, emails, notifications, the install name and the Coach's prompts. Never type it directly into code. Don't use it in database tables, storage keys or API routes either, so a rename never needs a migration. Add a test that fails if the name appears in `apps/` source files. *(v2.2)* Package names stay neutral (`web`, `api`), the scan skips lockfiles and also covers migrations, and Supabase's login emails are generated from `brand.json`.
 
 `money/` can't import from `agents/`, `pipelines/` or `routes/`, and can't make network calls. Add a test that enforces this.
 
@@ -213,9 +217,17 @@ Every table has `id`, `created_at`, and `user_id` or `group_id`. Row-level secur
 
 **Access:** the browser only uses Supabase directly for login. All data goes through the API. The API verifies the login token, then runs each request's queries as that user so row-level security applies. The all-powerful service key is only for scheduled jobs.
 
+*(v2.2)* How that works, exactly:
+- The browser uses the **publishable** key. The **secret** key (`sb_secret_...`, which replaced the retiring service key) and a direct `postgres` connection both bypass row-level security, so only seeding and scheduled jobs use them.
+- The API verifies tokens against the project's JWKS (ES256/RS256 only).
+- The API logs in as `api_user`, which owns no tables and is NOINHERIT. Each request runs in one transaction: `set_config('request.jwt.claims', ..., true)`, then `set local role authenticated`.
+- Supabase no longer grants new tables to signed-in users automatically, so every migration revokes everything and grants only what's needed. RLS is enabled and forced on every table.
+- Supabase's auto-generated REST API is turned off.
+- §6 gained the fields the features need: signed amounts, bill occurrences, income patterns, guests with a member order, and composite foreign keys that keep rows inside one owner or group (DECISIONS D-007).
+
 **Balance:** latest snapshot plus transactions after it. Always show it as "about $1,140, updated 3 days ago", with a one-tap way to correct it.
 
-**Credit cards:** buying something on a card counts as spending on the day it happens, but checking doesn't change until the card is paid. The card payment is a bill, not new spending. Never count both.
+**Credit cards:** buying something on a card counts as spending on the day it happens, but checking doesn't change until the card is paid. The card payment is a bill, not new spending. Never count both. *(v2.2)* A card payment is a linked pair of transfers. The card bill on the forecast is only the closed, unpaid statement (or the planned payment), never the open balance.
 
 ---
 
@@ -302,8 +314,9 @@ The most important function in the app. `forecast(balance, bills, incomes, daily
 
 - It covers cash accounts (checking and cash). Savings and credit are shown separately and never rescue the line.
 - Day 1 is tomorrow. Each day: subtract daily spend, subtract bills due, add income due.
-- **Daily spend** = everyday spending from cash accounts over the last 56 days ÷ 56. Leave out bills, transfers, settlements and one-offs the user marked. For shared expenses, count only the user's share.
-- **Cautious daily spend** = the 80th percentile of the last 8 weekly totals ÷ 7.
+- **Daily spend** = everyday spending from cash accounts over the last 56 days ÷ 56. Leave out bills, transfers, settlements and one-offs the user marked. For shared expenses, count only the user's share. *(v2.2)* Card purchases count too, because the card bill only covers closed statements, so card-heavy users aren't under-forecast. Use `ceil(net spend ÷ days of history)`, where days of history is at most 56 and at least 14. Compute it once and keep the line in whole cents.
+- **Cautious daily spend** = the 80th percentile of the last 8 weekly totals ÷ 7. *(v2.2)* Weeks are 7-day blocks counted back from yesterday in the user's time zone. The percentile is nearest-rank: sorted position `ceil(0.8 × N)`. Cautious spend is `max(expected, ceil(p80 ÷ 7))`, so it never comes out below expected.
+- *(v2.2)* **Status uses end-of-day balances.** All of a day's events net out before the check, and "below" means strictly less than. Without this the base golden case dips to −$2 before payday lands and becomes Trouble. `forecast()` takes already-dated events; turning repeat rules into dates is a separate function. Monthly rules clamp to the month's last day (Jan 31 → Feb 28 → Mar 31).
 - With under 14 days of history, ask the user for an estimate and label the forecast "rough".
 - **Card payments** are bills. Use the statement balance, or the amount the user plans to pay. If neither is known, use the current card balance and label it an estimate.
 - **Only count income that's reliable:** a regular paycheck, a fixed benefit or pension, or a payment the user confirmed. Irregular income stays off the line until it's confirmed. Show it as "possible" on the board.
@@ -315,7 +328,7 @@ The most important function in the app. `forecast(balance, bills, incomes, daily
 | **Tight** | The expected line drops below the buffer, or the cautious line drops below $0 |
 | **Clear** | Neither |
 
-**A single bill's status** uses the same rule, but only looks from the day it's paid until the day before the next bill or income.
+**A single bill's status** uses the same rule, but only looks from the day it's paid until the day before the next bill or income. *(v2.2)* "Next" means the next event on a strictly later day. Bills on the same day share one window. With no next event, the window runs to day 35. Unpaid overdue bills go on day 1, marked overdue.
 
 ### 7.5 Coach and memory
 
@@ -345,7 +358,7 @@ Helps people understand US federal taxes. It doesn't prepare or file returns and
 
 - The 2026 standard deduction is $16,100 for single filers. Most people's 2026 return is due April 15, 2027.
 - **Self-employed:** someone with $400 or more in net self-employment earnings must file a return. The last estimated tax payment for 2026 is due January 15, 2027.
-- **65 or older:** for 2025 through 2028 there may be an extra deduction of up to $6,000 per person, on top of the standard deduction. It shrinks above $75,000 of income ($150,000 for joint filers).
+- **65 or older:** for 2025 through 2028 there may be an extra deduction of up to $6,000 per person, on top of the standard deduction. It shrinks above $75,000 of income ($150,000 for joint filers). *(v2.2)* "Income" here means modified AGI. It needs a valid SSN, and married couples must file jointly. It applies whether or not someone itemizes.
 - **Nonresidents:** they generally can't claim the standard deduction, with an exception for some students and apprentices from India under a tax treaty. A chatbot that tells everyone "you get $16,100" is wrong.
 - IRS Publication 519 (for nonresidents) online was still the edition for 2025 returns, so answers based on it must say that.
 
@@ -469,7 +482,7 @@ These must pass exactly.
 | Same, but pay arrives on day 12 | −$2 on day 11, so **Trouble** |
 | Same, but the $620 is irregular income that isn't confirmed | It isn't counted. −$2 on day 11, so **Trouble** |
 | $50 dinner on a credit card, then the $50 card payment | Spending total is $50, not $100. Checking drops by $50 |
-| The board in section 8, at $22/day and a cautious $30/day | Spotify Clear, Rent Tight, Phone Clear |
+| The board in section 8, at $22/day and a cautious $30/day, $100 buffer, each bill once *(v2.2)* | Spotify Clear, Rent Tight (low $13.01; cautious −$36.99), Phone Clear (cautious $98.01) |
 
 Use Hypothesis to check that shares always add up to the total, simplifying never changes a net balance, and applying a proposal twice changes nothing the second time.
 
@@ -507,6 +520,12 @@ Start with 40 cases, spread across Maya, Devon, Rosa and Walt: normal questions,
 | Hourly job | Supabase Cron calling a protected API route | Confirm it works on the free plan. Must retry, since the API may be asleep |
 
 **Free hosting is for the beta only.** Before real strangers trust it with their money data, move to a database plan that doesn't pause and has automatic backups (Supabase Pro starts at $25 a month) and an API instance that stays awake. Budget for a login email provider too.
+
+*(v2.2)* Limits found in the milestone 0 review:
+- Supabase's built-in email only delivers to project team members, at 2 messages an hour on every plan. Set up a real email provider at M2, before the M4 beta.
+- Render's free tier blocks email ports 465 and 587, so send reminders through a provider's HTTPS API.
+- Supabase Cron's HTTP calls (pg_net) time out after 2 seconds and never retry, while a sleeping free API takes about a minute to wake. Send a wake-up ping first, then the real call with a longer timeout, and make the job safe to run twice.
+- Vercel Hobby is for "personal or non-commercial use" only, so budget Vercel Pro at M8.
 
 Because the API can be asleep during the beta, the web app shows "Waking up, about a minute" rather than an error.
 
@@ -555,6 +574,8 @@ Each one ends with something Yash can click. **Stop after each milestone, show t
 - A `Stop` hook that runs the fast check (types, lint, money tests) and blocks finishing if it fails
 - Block edits to `.env*` and to migrations that have already been applied
 - Ask before pushing, deploying, or running anything against the live database
+- *(v2.2)* Never credit Claude or any AI as author or co-author: no `Co-Authored-By` trailers, no "Generated with" footers. Settings, a commit-msg hook and CI enforce it
+- *(v2.2)* "Applied" means the migration file exists on `origin/main`. `.env.example` stays editable
 
 **For each milestone:**
 
@@ -593,17 +614,21 @@ Checked December 21, 2026. Prices and limits change, so recheck before relying o
 - Claude Code guidance: https://code.claude.com/docs/en/best-practices
 - LangChain approvals: https://docs.langchain.com/oss/python/langchain/human-in-the-loop
 - OpenRouter data retention: https://openrouter.ai/docs/guides/features/zdr
-- OpenRouter prices: https://benchlm.ai/hosts/openrouter
+- OpenRouter prices and zero-retention endpoints *(v2.2: official sources, replacing benchlm.ai)*: https://openrouter.ai/api/v1/models and https://openrouter.ai/api/v1/endpoints/zdr
 - Supabase plans: https://supabase.com/pricing
-- Render free tier: https://render.com/hosting/fastapi
+- Render free tier: https://render.com/docs/free *(v2.2: replaces a marketing page)*
+- Supabase new tables not auto-granted *(v2.2)*: https://supabase.com/changelog/45329-breaking-change-tables-not-exposed-to-data-and-graphql-api-automatically
+- Supabase API keys and signing keys *(v2.2)*: https://supabase.com/docs/guides/api/api-keys and https://supabase.com/docs/guides/auth/signing-keys
+- Supabase built-in email limits *(v2.2)*: https://supabase.com/docs/guides/auth/auth-smtp
+- Vercel terms *(v2.2)*: https://vercel.com/legal/terms
 - Google Calendar secret address: https://support.google.com/calendar/answer/37648
 - Google app testing limits: https://support.google.com/cloud/answer/15549945 and https://support.google.com/cloud/answer/10311615
 - Plaid plans: https://plaid.com/docs/account/billing/
 - Android share menu for web apps: https://developer.chrome.com/docs/capabilities/web-apis/web-share-target
 - Missing iPhone support: https://bugs.webkit.org/show_bug.cgi?id=194593
-- 2026 standard deduction and deadline: https://turbotax.intuit.com/tax-tips/tax-planning-and-checklists/filing-this-years-taxes-your-go-to-guide/L71Asyg9o and https://www.taxesforexpats.com/articles/news/irs-announces-2026-tax-brackets-inflation-adjustments.html (confirm on IRS.gov)
+- 2026 standard deduction and deadline *(v2.2: IRS sources)*: IR-2025-103 and Form 1040-ES (2026), https://www.irs.gov/pub/irs-pdf/f1040es.pdf. Most IRS publications online are still 2025 editions, so add these to the IRS library tagged tax year 2026
 - Nonresidents and the standard deduction: https://www.irs.gov/individuals/international-taxpayers/nonresident-figuring-your-tax
 - IRS Publication 519: https://www.irs.gov/publications/p519
 - Self-employed filing and estimated tax dates: https://www.irs.gov/businesses/small-businesses-self-employed/manage-taxes-for-your-gig-work and https://www.irs.gov/publications/p505
 - Deduction for people 65 and older: https://www.irs.gov/newsroom/what-to-know-about-taxes-when-turning-65
-- FTC Safeguards Rule: https://www.ftc.gov/business-guidance/resources/ftc-safeguards-rule-what-your-business-needs-know
+- FTC Safeguards Rule: https://www.ftc.gov/business-guidance/resources/safeguards-rule-what-your-business-needs-know *(v2.2: canonical URL)*
