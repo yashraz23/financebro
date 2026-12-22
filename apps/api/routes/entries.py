@@ -8,12 +8,12 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, HTTPException, status
 from pydantic import AfterValidator, BaseModel, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from core.db import get_user_db
+from core.db import UserDb
 from money.currency import UnknownCurrencyError, minor_unit_exponent
 from money.schedule import ScheduleError, occurrences, parse_rule
 
@@ -122,7 +122,7 @@ INCOME_PATTERN = {"regular": "regular", "fixed": "fixed", "varies": "irregular",
 
 
 @router.post("/onboarding")
-def onboard(body: Onboarding, db: Annotated[Session, Depends(get_user_db)]) -> dict[str, Any]:
+def onboard(body: Onboarding, db: UserDb) -> dict[str, Any]:
     """Save the first-two-minutes answers and set up what the Runway needs, in one transaction.
 
     Running it again (e.g. to change answers) updates the profile and can correct the balance, but
@@ -256,9 +256,7 @@ class NewTransaction(BaseModel):
 
 
 @router.post("/transactions", status_code=status.HTTP_201_CREATED)
-def add_transaction(
-    body: NewTransaction, db: Annotated[Session, Depends(get_user_db)]
-) -> dict[str, Any]:
+def add_transaction(body: NewTransaction, db: UserDb) -> dict[str, Any]:
     account = (
         db.execute(
             text("select id, currency from public.accounts where id = :id and archived_at is null"),
@@ -302,9 +300,7 @@ def add_transaction(
 
 
 @router.get("/transactions")
-def list_transactions(
-    db: Annotated[Session, Depends(get_user_db)], limit: int = 50
-) -> list[dict[str, Any]]:
+def list_transactions(db: UserDb, limit: int = 50) -> list[dict[str, Any]]:
     rows = db.execute(
         text(
             "select t.id, t.account_id, a.name as account_name, t.amount_minor, t.currency, t.kind,"
@@ -330,7 +326,7 @@ class NewBill(BaseModel):
 
 
 @router.get("/bills")
-def list_bills(db: Annotated[Session, Depends(get_user_db)]) -> list[dict[str, Any]]:
+def list_bills(db: UserDb) -> list[dict[str, Any]]:
     rows = db.execute(
         text(
             "select id, name, type, amount_minor, amount_is_estimate, currency, next_due_on,"
@@ -345,7 +341,7 @@ def list_bills(db: Annotated[Session, Depends(get_user_db)]) -> list[dict[str, A
 
 
 @router.post("/bills", status_code=status.HTTP_201_CREATED)
-def add_bill(body: NewBill, db: Annotated[Session, Depends(get_user_db)]) -> dict[str, str]:
+def add_bill(body: NewBill, db: UserDb) -> dict[str, str]:
     currency = db.execute(text("select home_currency from public.profiles")).scalar_one_or_none()
     if body.account_id is not None:
         currency = db.execute(
@@ -374,9 +370,7 @@ class MarkPaid(BaseModel):
 
 
 @router.post("/bills/{bill_id}/paid")
-def mark_bill_paid(
-    bill_id: UUID, body: MarkPaid, db: Annotated[Session, Depends(get_user_db)]
-) -> dict[str, Any]:
+def mark_bill_paid(bill_id: UUID, body: MarkPaid, db: UserDb) -> dict[str, Any]:
     """Mark one due date paid, record the payment, and move the bill to its next unpaid date."""
     bill = (
         db.execute(
@@ -500,7 +494,7 @@ def mark_bill_paid(
 
 
 @router.delete("/bills/{bill_id}", status_code=status.HTTP_204_NO_CONTENT)
-def remove_bill(bill_id: UUID, db: Annotated[Session, Depends(get_user_db)]) -> None:
+def remove_bill(bill_id: UUID, db: UserDb) -> None:
     """Archive (not delete), so past payments keep their history."""
     archived = db.execute(
         text(
@@ -521,9 +515,7 @@ class Correction(BaseModel):
 
 
 @router.post("/accounts/{account_id}/balance", status_code=status.HTTP_201_CREATED)
-def correct_balance(
-    account_id: UUID, body: Correction, db: Annotated[Session, Depends(get_user_db)]
-) -> dict[str, Any]:
+def correct_balance(account_id: UUID, body: Correction, db: UserDb) -> dict[str, Any]:
     currency = db.execute(
         text("select currency from public.accounts where id = :id and archived_at is null"),
         {"id": account_id},

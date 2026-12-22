@@ -1,12 +1,18 @@
 # Role -> model map (SPEC §4 Models). Swapping a model is a one-line change here.
-# Placeholder in milestone 0: nothing calls a model until M3. Values checked 2026-12-21; recheck
-# prices and zero-data-retention providers before use.
+# Values checked 2026-12-22; recheck prices and zero-data-retention endpoints before changing.
 #
-# Every OpenRouter request sends provider: {zdr: true, data_collection: deny}. Web search is not
-# covered by that, so personal details never go into a search query.
+# Every OpenRouter request sends this provider block (a role can add to it):
+# - zdr: route only to zero-data-retention endpoints. Under OpenRouter's default account setting
+#   this also admits "Safety Retention" endpoints (Google Vertex keeps classifier-flagged prompts
+#   up to 90 days). Strict ZDR for the coach/writer/judge roles (M6) needs an API key whose
+#   guardrail turns Safety Retention off; see docs/DEPLOY.md.
+# - data_collection: deny: never a provider that trains on or keeps prompts.
+# - require_parameters: never an endpoint that would silently ignore the JSON schema.
+# Web search is not covered by any of this, so personal details never go into a search query.
 provider:
   zdr: true
   data_collection: deny
+  require_parameters: true
 
 roles:
   coach:
@@ -14,10 +20,12 @@ roles:
     max_tokens: 4000
     reasoning: { effort: none }   # default effort xhigh eats the budget and returns blank answers
   reader:
-    # google/gemini-3.1-flash-lite has no strict-ZDR provider (Vertex "safety retention" only).
-    # Decide in M3 by score on the screenshot set (docs/DECISIONS.md).
-    model: null
-    reasoning: { effort: none }
+    # Yash accepted Google's Safety Retention for the reader (DECISIONS D-012). zdr: true keeps it
+    # on Google Vertex (AI Studio endpoints are not zero-retention). About $0.001 per screenshot.
+    # Final choice by score on evals/screenshots (pipelines/inbox/eval.py, D-017).
+    model: google/gemini-3.1-flash-lite
+    max_tokens: 2000
+    temperature: 0
   writer:
     model: qwen/qwen3.8-27b
     max_tokens: 1000

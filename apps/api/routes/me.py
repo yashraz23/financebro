@@ -5,10 +5,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import text
-from sqlalchemy.orm import Session
 
 from core.auth import Claims, current_user
-from core.db import get_user_db
+from core.db import UserDb
 
 router = APIRouter(tags=["me"])
 
@@ -41,7 +40,7 @@ class ProfileUpdate(BaseModel):
 def update_me(
     body: ProfileUpdate,
     claims: Annotated[Claims, Depends(current_user)],
-    db: Annotated[Session, Depends(get_user_db)],
+    db: UserDb,
 ) -> Profile:
     sent = body.model_dump(exclude_unset=True)
     if "daily_spend_estimate_minor" in sent:
@@ -59,7 +58,7 @@ def update_me(
 @router.get("/me")
 def read_me(
     claims: Annotated[Claims, Depends(current_user)],
-    db: Annotated[Session, Depends(get_user_db)],
+    db: UserDb,
 ) -> Profile:
     """The signed-in user's own profile. Row-level security means no one else's can be returned."""
     row = (

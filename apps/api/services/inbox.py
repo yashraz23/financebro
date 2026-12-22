@@ -1,0 +1,693 @@
+"""The screenshot Inbox (SPEC §7.1, §3 Lane 2, §4 cost guard). DECISIONS D-017.
+
+Upload flow, in three steps so no database transaction is open while the model reads:
+1. Transaction 1, holding a per-user lock: "already added" and in-flight checks, the rate limit,
+   the monthly allowance, the app-wide cap, then the upload row (status 'reading') and its image.
+2. The reader, with nothing open in the database.
+3. Transaction 2: the usage row, the proposals, the upload's final status. A failed read deletes
+   the image at once.
+
+Confirming or discarding locks the upload row, so two taps on one screenshot run one at a time
+and the last one to finish always deletes the image.
+"""
+
+import json
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time
+from typing import Any
+from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from core.auth import Claims
+from core.config import get_settings
+from core.db import user_session
+from core.llm import Usage
+from money.parse import parse_amount_text
+from pipelines.inbox.dedupe import Seen, flags_for
+from pipelines.inbox.image import CleanImage
+from pipelines.inbox.interpret import (
+    PAYLOAD_VERSION,
+    AccountRef,
+    Context,
+    interpret,
+    signed,
+)
+from pipelines.inbox.reader import Reader, ReadOutcome
+
+ACTIVE = ("reading", "ready")
+_LOCK_SALT = 7_301  # namespaces the per-user advisory lock
+
+
+class InboxError(Exception):
+    """A refusal with a plain-words message and an HTTP status. Never carries user data."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def zone(name: str | None) -> ZoneInfo:
+    try:
+        return ZoneInfo(name or "UTC")
+    except (ZoneInfoNotFoundError, ValueError):
+        return ZoneInfo("UTC")
+
+
+def _profile(db: Session) -> dict[str, Any]:
+    row = (
+        db.execute(text("select home_currency, time_zone from public.profiles"))
+        .mappings()
+        .one_or_none()
+    )
+    return dict(row) if row else {"home_currency": None, "time_zone": None}
+
+
+def _accounts(db: Session) -> list[AccountRef]:
+    rows = db.execute(
+        text("select id, type, currency from public.accounts where archived_at is null")
+    ).all()
+    return [AccountRef(str(r.id), r.type, r.currency) for r in rows]
+
+
+def _reads_this_month(db: Session) -> int:
+    """Reads that cost something this calendar month (UTC), plus reads in flight right now."""
+    return int(
+        db.execute(
+            text(
+                "select (select count(*) from public.llm_usage where role = 'reader'"
+                "  and created_at >= date_trunc('month', now() at time zone 'utc')"
+                "  at time zone 'utc')"
+                " + (select count(*) from public.uploads where status = 'reading')"
+            )
+        ).scalar_one()
+    )
+
+
+# ---- Upload ----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Started:
+    upload_id: str
+    today: date
+    context: Context
+
+
+def upload(claims: Claims, image: CleanImage, reader: Reader | None, force: bool) -> dict[str, Any]:
+    started = _start(claims, image, force)
+    if isinstance(started, dict):
+        return started  # already added, or already in the inbox
+    if reader is None:
+        outcome = ReadOutcome(None, None, "reader_unavailable", "")
+    else:
+        outcome = reader.read(image.jpeg, image.width, image.height, started.today)
+    _finish(claims, started, outcome)
+    return {"status": "read", "upload_id": started.upload_id}
+
+
+def _start(claims: Claims, image: CleanImage, force: bool) -> Started | dict[str, Any]:
+    s = get_settings()
+    with user_session(claims) as db:
+        db.execute(
+            text("select pg_advisory_xact_lock(:salt, hashtext(:uid))"),
+            {"salt": _LOCK_SALT, "uid": str(claims.user_id)},
+        )
+        same = (
+            db.execute(
+                text(
+                    "select u.id, u.status, exists (select 1 from public.proposals p"
+                    "  where p.upload_id = u.id and p.status = 'applied') as added"
+                    " from public.uploads u where u.image_sha256 = :h"
+                    " order by u.created_at desc"
+                ),
+                {"h": image.sha256},
+            )
+            .mappings()
+            .all()
+        )
+        for row in same:
+            if row["status"] in ACTIVE:
+                return {"status": "in_inbox", "upload_id": str(row["id"])}
+        if not force and any(row["added"] for row in same):
+            return {"status": "already_added", "upload_id": str(same[0]["id"])}
+
+        recent = db.execute(
+            text(
+                "select count(*) from public.uploads where created_at > now() - interval '1 minute'"
+            )
+        ).scalar_one()
+        if recent >= s.uploads_per_minute:
+            raise InboxError(
+                429, "That's a lot of screenshots at once. Wait a minute and try again."
+            )
+        if _reads_this_month(db) >= s.screenshot_monthly_allowance:
+            raise InboxError(
+                429,
+                f"You've used this month's {s.screenshot_monthly_allowance} screenshot reads. "
+                "You can still add it by hand.",
+            )
+        if db.execute(text("select public.llm_spend_this_month()")).scalar_one() >= (
+            s.llm_monthly_cap_micro_usd
+        ):
+            raise InboxError(
+                503, "Screenshot reading is paused for everyone until next month. Add it by hand."
+            )
+        if (
+            db.execute(text("select public.stored_image_bytes()")).scalar_one() + len(image.jpeg)
+            > s.stored_image_cap_bytes
+        ):
+            raise InboxError(503, "Screenshot reading is busy. Try again in a few hours.")
+
+        profile = _profile(db)
+        today = datetime.now(UTC).astimezone(zone(profile["time_zone"])).date()
+        upload_id = db.execute(
+            text(
+                "insert into public.uploads (image_sha256, width, height, byte_size)"
+                " values (:h, :w, :ht, :n) returning id"
+            ),
+            {"h": image.sha256, "w": image.width, "ht": image.height, "n": len(image.jpeg)},
+        ).scalar_one()
+        db.execute(
+            text("insert into public.upload_images (upload_id, bytes) values (:u, :b)"),
+            {"u": upload_id, "b": image.jpeg},
+        )
+        context = Context(
+            today=today, home_currency=profile["home_currency"], accounts=_accounts(db)
+        )
+    return Started(upload_id=str(upload_id), today=today, context=context)
+
+
+def _record_usage(db: Session, usage: Usage, upload_id: str, ok: bool) -> None:
+    db.execute(
+        text(
+            "insert into public.llm_usage (role, model, provider, input_tokens, output_tokens,"
+            " cost_micro_usd, ok, upload_id)"
+            " values ('reader', :m, :p, :i, :o, :c, :ok, :u)"
+        ),
+        {
+            "m": usage.model,
+            "p": usage.provider,
+            "i": usage.input_tokens,
+            "o": usage.output_tokens,
+            "c": usage.cost_micro_usd,
+            "ok": ok,
+            "u": upload_id,
+        },
+    )
+
+
+def _finish(claims: Claims, started: Started, outcome: ReadOutcome) -> None:
+    with user_session(claims) as db:
+        if outcome.usage is not None:
+            _record_usage(db, outcome.usage, started.upload_id, outcome.error is None)
+        if outcome.error is not None or outcome.result is None:
+            _close(db, started.upload_id, "failed", error_code=outcome.error or "reader_failed")
+            return
+        result = interpret(outcome.result, started.context)
+        if not outcome.result.is_financial:
+            _close(db, started.upload_id, "not_financial", model=outcome.model)
+            return
+        for index, payload in enumerate(result.drafts):
+            db.execute(
+                text(
+                    "insert into public.proposals (kind, payload, payload_version, reason,"
+                    " source_lane, dedupe_key, upload_id)"
+                    " values ('add_transaction', cast(:p as jsonb), :v, 'From a screenshot',"
+                    " 'inbox', :k, :u) on conflict (user_id, source_lane, dedupe_key) do nothing"
+                ),
+                {
+                    "p": _json(payload),
+                    "v": PAYLOAD_VERSION,
+                    "k": f"upload:{started.upload_id}:{index}",
+                    "u": started.upload_id,
+                },
+            )
+        status = "ready" if result.drafts else "done"
+        db.execute(
+            text(
+                "update public.uploads set status = :s, reader_model = :m, dropped = :d,"
+                " declined_count = :dc, request_count = :rc where id = :u"
+            ),
+            {
+                "s": status,
+                "m": outcome.model[:100],
+                "d": result.dropped,
+                "dc": result.declined,
+                "rc": result.requests,
+                "u": started.upload_id,
+            },
+        )
+        if status == "done":
+            _delete_image(db, started.upload_id)
+
+
+def _close(
+    db: Session, upload_id: str, status: str, error_code: str | None = None, model: str = ""
+) -> None:
+    db.execute(
+        text(
+            "update public.uploads set status = :s, error_code = :e,"
+            " reader_model = nullif(:m, '') where id = :u"
+        ),
+        {"s": status, "e": error_code, "m": model[:100], "u": upload_id},
+    )
+    _delete_image(db, upload_id)
+
+
+def _delete_image(db: Session, upload_id: str) -> None:
+    db.execute(text("delete from public.upload_images where upload_id = :u"), {"u": upload_id})
+    db.execute(
+        text(
+            "update public.uploads set image_deleted_at = coalesce(image_deleted_at, now())"
+            " where id = :u"
+        ),
+        {"u": upload_id},
+    )
+
+
+def _json(value: dict[str, Any]) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+# ---- The Inbox view --------------------------------------------------------------------------
+
+
+def _local_day(at: datetime, tz: ZoneInfo) -> date:
+    return at.astimezone(tz).date()
+
+
+def inbox(db: Session) -> dict[str, Any]:
+    s = get_settings()
+    profile = _profile(db)
+    tz = zone(profile["time_zone"])
+    accounts = (
+        db.execute(
+            text(
+                "select id, name, type, currency from public.accounts where archived_at is null"
+                " order by created_at"
+            )
+        )
+        .mappings()
+        .all()
+    )
+    uploads = (
+        db.execute(
+            text(
+                "select id, created_at, status, error_code, declined_count, request_count,"
+                " dropped, delete_after,"
+                " (image_deleted_at is null and delete_after > now()) as has_image"
+                " from public.uploads"
+                " where status in ('reading', 'ready')"
+                "  or created_at > now() - interval '2 days'"
+                " order by created_at desc limit 50"
+            )
+        )
+        .mappings()
+        .all()
+    )
+    proposals = (
+        db.execute(
+            text(
+                "select id, upload_id, payload, created_at from public.proposals"
+                " where status = 'pending' and source_lane = 'inbox'"
+                " order by created_at, dedupe_key"
+            )
+        )
+        .mappings()
+        .all()
+    )
+    txns = (
+        db.execute(
+            text(
+                "select id, amount_minor, currency, merchant, occurred_at, status"
+                " from public.transactions where occurred_at > now() - interval '30 days'"
+            )
+        )
+        .mappings()
+        .all()
+    )
+    seen = [
+        Seen(
+            ref=str(t["id"]),
+            source="transaction",
+            amount_minor=t["amount_minor"],
+            currency=t["currency"],
+            merchant=t["merchant"],
+            on=_local_day(t["occurred_at"], tz),
+            pending=t["status"] == "pending",
+        )
+        for t in txns
+    ]
+    for p in proposals:
+        pay = p["payload"]
+        if pay.get("amount_minor") and pay.get("currency"):
+            seen.append(
+                Seen(
+                    ref=str(p["id"]),
+                    source="proposal",
+                    amount_minor=signed(pay["kind"], pay["amount_minor"]),
+                    currency=pay["currency"],
+                    merchant=pay.get("merchant"),
+                    on=_payload_day(pay, p["created_at"], tz),
+                    upload_id=str(p["upload_id"]) if p["upload_id"] else None,
+                )
+            )
+
+    by_upload: dict[str, list[dict[str, Any]]] = {}
+    for p in proposals:
+        pay = p["payload"]
+        day = _payload_day(pay, p["created_at"], tz)
+        duplicates: list[dict[str, Any]] = []
+        hold: dict[str, Any] | None = None
+        if pay.get("amount_minor") and pay.get("currency"):
+            f = flags_for(
+                ref=str(p["id"]),
+                upload_id=str(p["upload_id"]) if p["upload_id"] else None,
+                amount_minor=signed(pay["kind"], pay["amount_minor"]),
+                currency=pay["currency"],
+                merchant=pay.get("merchant"),
+                on=day,
+                pending=bool(pay.get("pending")),
+                seen=seen,
+            )
+            duplicates = [_seen_view(d) for d in f.duplicates]
+            hold = _seen_view(f.hold) if f.hold else None
+        by_upload.setdefault(str(p["upload_id"]), []).append(
+            {
+                "id": str(p["id"]),
+                **{k: pay.get(k) for k in _PAYLOAD_KEYS},
+                "suggested_date": day.isoformat(),
+                "duplicates": duplicates,
+                "replaces_hold": hold,
+            }
+        )
+
+    old_holds = (
+        db.execute(
+            text(
+                "select t.id, t.amount_minor, t.currency, t.merchant, t.occurred_at,"
+                " a.name as account_name from public.transactions t"
+                " join public.accounts a on a.id = t.account_id"
+                " where t.status = 'pending' and t.occurred_at < now() - interval '7 days'"
+                " order by t.occurred_at"
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return {
+        "allowance": {"used": _reads_this_month(db), "limit": s.screenshot_monthly_allowance},
+        "accounts": [{**a, "id": str(a["id"])} for a in accounts],
+        "uploads": [
+            {
+                "id": str(u["id"]),
+                "created_at": u["created_at"].isoformat(),
+                "status": u["status"],
+                "error_code": u["error_code"],
+                "declined_count": u["declined_count"],
+                "request_count": u["request_count"],
+                "dropped": u["dropped"],
+                "has_image": u["has_image"],
+                "image_deleted_by": u["delete_after"].isoformat(),
+                "proposals": by_upload.get(str(u["id"]), []),
+            }
+            for u in uploads
+        ],
+        "old_holds": [
+            {
+                "id": str(h["id"]),
+                "amount_minor": -h["amount_minor"],
+                "currency": h["currency"],
+                "merchant": h["merchant"],
+                "date": _local_day(h["occurred_at"], tz).isoformat(),
+                "account_name": h["account_name"],
+            }
+            for h in old_holds
+        ],
+    }
+
+
+_PAYLOAD_KEYS = (
+    "kind", "pending", "amount_minor", "currency", "merchant", "occurred_on", "category",
+    "unsure_about", "account_id", "amount_text",
+)  # fmt: skip
+
+
+def _payload_day(payload: dict[str, Any], created_at: datetime, tz: ZoneInfo) -> date:
+    on = payload.get("occurred_on")
+    return date.fromisoformat(on) if on else _local_day(created_at, tz)
+
+
+def _seen_view(s: Seen) -> dict[str, Any]:
+    return {
+        "id": s.ref,
+        "source": s.source,
+        "amount_minor": abs(s.amount_minor),
+        "currency": s.currency,
+        "merchant": s.merchant,
+        "date": s.on.isoformat(),
+    }
+
+
+# ---- Confirm and discard ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Edits:
+    account_id: UUID
+    kind: str | None
+    amount_minor: int | None
+    merchant: str | None
+    category: str | None
+    occurred_on: date | None
+    replace_hold_id: UUID | None
+
+
+def _lock_pending(db: Session, proposal_id: UUID) -> dict[str, Any]:
+    """Lock the screenshot first, then the proposal: always in that order (discarding a whole
+    screenshot does the same), so two taps can never deadlock and the last one sees the truth."""
+    upload_id = db.execute(
+        text("select upload_id from public.proposals where id = :id and source_lane = 'inbox'"),
+        {"id": proposal_id},
+    ).one_or_none()
+    if upload_id is None:
+        raise InboxError(404, "That item isn't in your inbox.")
+    if upload_id[0] is not None:
+        db.execute(
+            text("select id from public.uploads where id = :u for update"), {"u": upload_id[0]}
+        )
+    row = (
+        db.execute(
+            text(
+                "select id, upload_id, status, kind, payload, created_at from public.proposals"
+                " where id = :id for update"
+            ),
+            {"id": proposal_id},
+        )
+        .mappings()
+        .one()
+    )
+    if row["status"] != "pending":
+        done = "added." if row["status"] == "applied" else "removed."
+        raise InboxError(409, "That was already " + done)
+    return dict(row)
+
+
+def confirm(db: Session, proposal_id: UUID, edits: Edits) -> dict[str, Any]:
+    row = _lock_pending(db, proposal_id)
+    pay = row["payload"]
+    account = (
+        db.execute(
+            text("select id, currency from public.accounts where id = :id and archived_at is null"),
+            {"id": edits.account_id},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if account is None:
+        raise InboxError(404, "Account not found.")
+    currency = account["currency"]
+
+    kind = edits.kind or pay["kind"]
+    original: tuple[int, str] | None = None
+    if edits.amount_minor is not None:
+        amount = edits.amount_minor
+        if pay.get("currency") and pay["currency"] != currency and pay.get("amount_minor"):
+            original = (pay["amount_minor"], pay["currency"])
+    elif pay.get("currency") == currency and pay.get("amount_minor"):
+        amount = pay["amount_minor"]
+    else:
+        # Read again with the account's currency: "¥1,200" is 1200 in yen and 120000 in yuan.
+        again = parse_amount_text(pay.get("amount_text"), currency)
+        if again is None or again.minor == 0:
+            if pay.get("currency") and pay["currency"] != currency:
+                raise InboxError(
+                    422,
+                    f"This was in {pay['currency']}. Type what it cost in {currency}, "
+                    f"or pick a {pay['currency']} account.",
+                )
+            raise InboxError(422, "Type the amount first.")
+        amount = again.minor
+
+    tz = zone(_profile(db)["time_zone"])
+    day = (
+        edits.occurred_on
+        or (date.fromisoformat(pay["occurred_on"]) if pay.get("occurred_on") else None)
+        or _local_day(row["created_at"], tz)
+    )
+    now = datetime.now(UTC)
+    occurred_at = (
+        None if day >= now.astimezone(tz).date() else datetime.combine(day, time(12, 0), UTC)
+    )
+    merchant = edits.merchant if edits.merchant is not None else pay.get("merchant")
+    category = edits.category or pay.get("category")
+    pending = bool(pay.get("pending")) and kind == "purchase"
+    amount_signed = signed(kind, amount)
+
+    if edits.replace_hold_id is not None:
+        if kind != "purchase":
+            raise InboxError(422, "Only a purchase can replace a pending hold.")
+        # Only the difference moves the balance: the hold keeps its date and account.
+        txn_id = db.execute(
+            text(
+                "update public.transactions set amount_minor = :amt, status = 'posted',"
+                " merchant = coalesce(:m, merchant), category = coalesce(:c, category)"
+                " where id = :h and status = 'pending' and kind = 'purchase'"
+                " and account_id = :a returning id"
+            ),
+            {
+                "amt": amount_signed,
+                "m": merchant,
+                "c": category,
+                "h": edits.replace_hold_id,
+                "a": account["id"],
+            },
+        ).scalar_one_or_none()
+        if txn_id is None:
+            raise InboxError(
+                409, "That hold was already settled or removed. Add this as new instead."
+            )
+    else:
+        txn_id = db.execute(
+            text(
+                "insert into public.transactions (account_id, amount_minor, currency, kind,"
+                " merchant, category, occurred_at, source, status, original_amount_minor,"
+                " original_currency)"
+                " values (:a, :amt, :cur, :k, :m, :c, coalesce(:at, now()), 'screenshot', :st,"
+                " :oa, :oc) returning id"
+            ),
+            {
+                "a": account["id"],
+                "amt": amount_signed,
+                "cur": currency,
+                "k": kind,
+                "m": merchant,
+                "c": category,
+                "at": occurred_at,
+                "st": "pending" if pending else "posted",
+                "oa": signed(kind, original[0]) if original else None,
+                "oc": original[1] if original else None,
+            },
+        ).scalar_one()
+
+    db.execute(
+        text(
+            "update public.proposals set status = 'applied', applied_at = now(),"
+            " payload = payload || jsonb_build_object('transaction_id', cast(:t as text))"
+            " where id = :id and status = 'pending'"
+        ),
+        {"t": str(txn_id), "id": proposal_id},
+    )
+    _finish_upload(db, row["upload_id"])
+    return {"status": "applied", "transaction_id": str(txn_id)}
+
+
+def discard(db: Session, proposal_id: UUID) -> dict[str, Any]:
+    row = _lock_pending(db, proposal_id)
+    db.execute(
+        text("update public.proposals set status = 'discarded' where id = :id"),
+        {"id": proposal_id},
+    )
+    _finish_upload(db, row["upload_id"])
+    return {"status": "discarded"}
+
+
+def discard_upload(db: Session, upload_id: UUID) -> dict[str, Any]:
+    found = db.execute(
+        text("select id from public.uploads where id = :u for update"), {"u": upload_id}
+    ).scalar_one_or_none()
+    if found is None:
+        raise InboxError(404, "That screenshot isn't in your inbox.")
+    db.execute(
+        text(
+            "update public.proposals set status = 'discarded'"
+            " where upload_id = :u and status = 'pending'"
+        ),
+        {"u": upload_id},
+    )
+    _finish_upload(db, upload_id)
+    return {"status": "discarded"}
+
+
+def _finish_upload(db: Session, upload_id: UUID | None) -> None:
+    """Once nothing from a screenshot is waiting, its image goes (SPEC §7.1 step 7)."""
+    if upload_id is None:
+        return
+    waiting = db.execute(
+        text(
+            "select exists (select 1 from public.proposals"
+            " where upload_id = :u and status = 'pending')"
+        ),
+        {"u": upload_id},
+    ).scalar_one()
+    if waiting:
+        return
+    db.execute(
+        text(
+            "update public.uploads set status = 'done'"
+            " where id = :u and status in ('ready', 'reading', 'failed', 'not_financial')"
+        ),
+        {"u": upload_id},
+    )
+    _delete_image(db, str(upload_id))
+
+
+def image(db: Session, upload_id: UUID) -> bytes:
+    data = db.execute(
+        text(
+            "select i.bytes from public.upload_images i join public.uploads u on u.id = i.upload_id"
+            " where u.id = :u and u.delete_after > now() and u.image_deleted_at is null"
+        ),
+        {"u": upload_id},
+    ).scalar_one_or_none()
+    if data is None:
+        raise InboxError(404, "That image has been deleted.")
+    return bytes(data)
+
+
+# ---- Pending holds that never settled ("Did this go through?") ---------------------------
+
+
+def settle_old_hold(db: Session, transaction_id: UUID, went_through: bool) -> dict[str, Any]:
+    if went_through:
+        found = db.execute(
+            text(
+                "update public.transactions set status = 'posted'"
+                " where id = :id and status = 'pending' returning id"
+            ),
+            {"id": transaction_id},
+        ).scalar_one_or_none()
+    else:
+        found = db.execute(
+            text(
+                "delete from public.transactions where id = :id and status = 'pending' returning id"
+            ),
+            {"id": transaction_id},
+        ).scalar_one_or_none()
+    if found is None:
+        raise InboxError(404, "That hold isn't pending any more.")
+    return {"status": "posted" if went_through else "removed"}

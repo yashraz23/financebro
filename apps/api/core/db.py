@@ -52,3 +52,9 @@ def get_user_db(claims: Annotated[Claims, Depends(current_user)]) -> Iterator[Se
     """FastAPI dependency: a per-request session scoped to the caller."""
     with user_session(claims) as session:
         yield session
+
+
+# Routes take `db: UserDb`. scope="function" commits before the response is sent, so a client
+# that refreshes right after a 200 always sees the change, and a failed commit is a 500, never a
+# 200 for something that didn't happen.
+UserDb = Annotated[Session, Depends(get_user_db, scope="function")]
