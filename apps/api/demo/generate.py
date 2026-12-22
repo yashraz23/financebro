@@ -480,7 +480,7 @@ def _maya(b: _Builder) -> None:
         "education",
         12500,
         usd,
-        a + timedelta(days=16),
+        a + timedelta(days=26),  # after the second paycheck, so the board matches SPEC §8
         checking,
         autopay=True,
     )
@@ -820,7 +820,7 @@ def _rosa(b: _Builder) -> None:
         _next_estimated_tax_due(a),
         tax,
         estimate=True,
-        repeat={"freq": "estimated_tax", "dates": ["01-15", "04-15", "06-15", "09-15"]},
+        repeat={"freq": "yearly", "dates": ["01-15", "04-15", "06-15", "09-15"]},
     )
 
     b.everyday_spending(

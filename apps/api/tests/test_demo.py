@@ -18,6 +18,9 @@ from demo.generate import (
     generate_test_pair,
     local_today,
 )
+from money.forecast import Status, forecast
+from money.plan import BillItem, IncomeItem, build_plan
+from money.schedule import occurrences, parse_rule
 
 ANCHOR = date(2026, 12, 22)
 USER = uuid.UUID("00000000-0000-4000-8000-000000000001")
@@ -201,6 +204,45 @@ def test_each_persona_gets_their_own_local_today() -> None:
     assert local_today("maya", now) == date(2026, 12, 21)
     assert local_today("walt", now) == date(2026, 12, 22)
     assert local_today("rosa", now) == date(2026, 12, 21)
+
+
+@pytest.mark.parametrize("persona", PERSONAS)
+def test_every_demo_repeat_rule_is_readable_by_the_money_core(persona: str) -> None:
+    data = generate(persona, USER, ANCHOR)
+    for row in [*data.bills, *data.incomes]:
+        rule = parse_rule(row["repeat_rule"])
+        due = row.get("next_due_on") or row.get("next_on")
+        if rule is not None and due is not None:  # the stored next date is on its own rule
+            assert due in occurrences(rule, due, due), (row["name"], row["repeat_rule"])
+
+
+def test_maya_runway_matches_the_board_through_the_money_core() -> None:
+    """Demo data -> money.plan -> money.forecast gives the SPEC §8 board's statuses."""
+    data = generate("maya", USER, ANCHOR)
+    plan = build_plan(
+        ANCHOR,
+        bills=[
+            BillItem(b["name"], b["amount_minor"], b["next_due_on"], parse_rule(b["repeat_rule"]))
+            for b in data.bills
+        ],
+        incomes=[
+            IncomeItem(
+                i["name"],
+                i["amount_minor"],
+                i["pattern"],
+                i["next_on"],
+                parse_rule(i["repeat_rule"]),
+                i["confirmed"],
+            )
+            for i in data.incomes
+        ],
+    )
+    checking = _account(data, "Everyday checking")["id"]
+    f = forecast(_balance(data, checking), plan.bills, plan.incomes, 2200, 3000, 10000)
+    status = {ref.split("@")[0]: s for ref, s in f.bill_status.items()}
+    assert status["Tunebox Music"] is Status.CLEAR
+    assert status["Rent (my share)"] is Status.TIGHT
+    assert status["Phone"] is Status.CLEAR
 
 
 def test_unknown_persona_is_refused() -> None:

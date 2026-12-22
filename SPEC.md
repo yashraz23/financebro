@@ -482,7 +482,7 @@ These must pass exactly.
 | Same, but pay arrives on day 12 | −$2 on day 11, so **Trouble** |
 | Same, but the $620 is irregular income that isn't confirmed | It isn't counted. −$2 on day 11, so **Trouble** |
 | $50 dinner on a credit card, then the $50 card payment | Spending total is $50, not $100. Checking drops by $50 |
-| The board in section 8, at $22/day and a cautious $30/day, $100 buffer, each bill once *(v2.2)* | Spotify Clear, Rent Tight (low $13.01; cautious −$36.99), Phone Clear (cautious $98.01) |
+| The board in section 8, at $22/day and a cautious $30/day, $100 buffer, each bill once *(v2.2)* | Spotify Clear, Rent Tight (low $13.01; cautious falls to −$66.99), Phone Clear (cautious $98.01) |
 
 Use Hypothesis to check that shares always add up to the total, simplifying never changes a net balance, and applying a proposal twice changes nothing the second time.
 

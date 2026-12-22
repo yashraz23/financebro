@@ -162,3 +162,24 @@ patched by new ones:
   persona's own local date.
 - The brand rename check deletes its build folder afterwards, and ESLint ignores `.next*`.
 pgTAP isolation checks: 57 (8 new, each exploit refused plus the legitimate action still allowed).
+
+**D-012 · 2026-12-22 · §4 Models**: Yash's call: keep `google/gemini-3.1-flash-lite` as the reader
+candidate and **accept Google's safety retention** (Vertex may keep classifier-flagged prompts up
+to 90 days). The privacy page (M8) and the reader's privacy note must say so. Every other role
+stays strict zero-data-retention. Still subject to the M3 score on the screenshot set.
+
+**D-013 · 2026-12-22 · §7.2, §7.4, §10 (M1)**: The money core is specified in
+`docs/money-core.md` (signatures, rules, goldens). It was written before the code, then used by
+an independent agent that wrote oracle tests from the spec and contract without reading the
+implementation. Settled while building it:
+- `forecast()` takes `Bill`/`Income` events already placed on days 1..N. `money.plan` places
+  stored rows: repeat rules expanded, an unpaid overdue bill on day 1 (marked overdue), paid
+  dates skipped, missing amounts left off and reported (never guessed), and income reliable only
+  if regular, fixed or confirmed.
+- Day 0 (today's balance) counts toward status, and exactly at the buffer is not below it.
+- Repeat rules have one canonical JSON shape per frequency (weekly/biweekly/monthly with an
+  `anchor_date`, semimonthly `days`, yearly `dates`). Rosa's demo tax rule moved to the yearly
+  shape, and a test checks every demo rule parses.
+- Card bill amount: statement, else planned payment, else what's owed (marked as an estimate).
+- Maya's tuition is due on day 26 (after the second paycheck), so her demo Runway matches the
+  SPEC §8 board; a test runs her demo data through `money.plan` and `money.forecast`.

@@ -1,0 +1,158 @@
+# Money core contract (`apps/api/money`)
+
+The functions every money number in the app comes from (SPEC §2 rule 1). Pure Python: no I/O, no
+network, no clock (callers pass `today`), no AI. Money is an `int` count of minor units plus an
+ISO 4217 code (SPEC §2 rule 2). FX rates are `decimal.Decimal`. Rules come from SPEC v2.2 §6,
+§7.2 and §7.4 and docs/DECISIONS.md D-009. Errors are `ValueError` subclasses unless noted.
+
+## `money.currency`
+
+- `minor_unit_exponent(code: str) -> int`: USD 2, JPY 0, KWD 3; unknown codes raise
+  `UnknownCurrencyError`.
+
+## `money.fx`
+
+- `convert(amount_minor: int, from_currency: str, to_currency: str, rate: Decimal) -> int`
+  - `rate` = units of `to_currency` per 1 unit of `from_currency`. It must be a `Decimal`
+    (anything else raises `TypeError`) and greater than 0.
+  - Same currency: `rate` must equal 1; returns `amount_minor` unchanged.
+  - Result = `amount_minor × rate × 10^(exp_to − exp_from)`, rounded **half-even** to an int.
+  - Goldens: EUR 100000 at 1.0873 → USD 108730. JPY 12345 at 0.006712 → USD 8286. KWD 1234 at
+    3.2541 → USD 402. USD 1 → EUR at 0.5 → 0 (half-even); USD 3 → EUR at 0.5 → 2.
+
+## `money.splits` (SPEC §7.2)
+
+All return one integer per member, in member order, that add up **exactly** to `total_minor`.
+Invalid input raises `SplitError`.
+
+- `split_equal(total_minor: int, members: int) -> list[int]` (`members >= 1`)
+- `split_shares(total_minor: int, shares: Sequence[int]) -> list[int]` (each share `>= 1`)
+- `split_percent(total_minor: int, basis_points: Sequence[int]) -> list[int]` (each `>= 0`,
+  summing to exactly 10000)
+- `split_exact(total_minor: int, amounts: Sequence[int]) -> list[int]` (must sum to the total)
+
+Rule for equal/shares/percent: each member gets the floor of their exact share; the leftover units
+go one at a time to the largest remainders, ties by member order (earlier member first). A negative
+total is split by its absolute value and every share negated. Each share is within 1 unit of its
+exact value.
+
+Goldens: 10000 equal by 3 → [3334, 3333, 3333]. 5 equal by 3 → [2, 2, 1]. 8000 by shares
+[2, 1, 1] → [4000, 2000, 2000]. JPY 100 equal by 3 → [34, 33, 33]. KWD 1000 equal by 3 →
+[334, 333, 333].
+
+## `money.simplify` (SPEC §7.2)
+
+- `Payment(from_member: str, to_member: str, amount_minor: int)`, a frozen dataclass.
+- `net_balances(debts: Iterable[tuple[str, str, int]]) -> dict[str, int]`: each
+  `(debtor, creditor, amount)` gives the debtor `−amount` and the creditor `+amount`. Every member
+  named appears, even at 0. Insertion order = first appearance.
+- `simplify(net: Mapping[str, int]) -> list[Payment]`: nets must sum to 0 (else `ValueError`).
+  Repeatedly match the biggest debtor (most negative) with the biggest creditor and pay the smaller
+  of the two amounts; ties go to the member earlier in `net`'s order. Every amount is positive.
+  At most `len(net) − 1` payments. Applying the payments leaves every member at 0. It does **not**
+  claim to find the fewest possible payments.
+- `Expense(payer: str, currency: str, total_minor: int, shares: Mapping[str, int])`;
+  `Settlement(from_member: str, to_member: str, amount_minor: int, currency: str)`.
+- `group_net_balances(expenses, settlements) -> dict[str, dict[str, int]]`: per **currency**
+  (never netted across currencies), the payer gets `+total`, each member `−share`; a settlement
+  (from pays to) gives `from +amount`, `to −amount`. Shares must sum to the total.
+- Golden: A owes B 2000 and B owes C 2000 → `[Payment("A", "C", 2000)]`.
+
+## `money.schedule`
+
+- `parse_rule(obj: Mapping[str, Any] | None) -> RepeatRule | None` (None = one-time). Shapes:
+  - `{"freq": "weekly" | "biweekly" | "monthly", "interval": n (default 1), "anchor_date": "YYYY-MM-DD"}`
+  - `{"freq": "semimonthly", "days": [15, 31]}` (31 means the month's last day)
+  - `{"freq": "yearly", "dates": ["01-15", "04-15"]}` (MM-DD; 02-29 → Feb 28 in other years)
+  - anything else raises `ScheduleError`.
+- `occurrences(rule: RepeatRule, start: date, end: date) -> list[date]`: sorted dates in
+  `[start, end]` inclusive. Monthly keeps the anchor's day, clamped to each month's last day,
+  without drifting. Weekly/biweekly step 7 or 14 × interval days from the anchor, both directions.
+- Goldens: monthly anchor 2027-01-31 → 2027-02-28, 2027-03-31. Yearly `["02-29"]` →
+  2029-02-28 and 2028-02-29.
+
+## `money.ledger` (SPEC §6)
+
+- `Account(id, type, currency, statement_balance_minor: int | None = None,
+  planned_payment_minor: int | None = None)`; `type` is checking, savings, cash, credit_card or loan.
+- `Txn(id, account_id, amount_minor, currency, kind, occurred_at: datetime, status="posted",
+  transfer_group_id=None, expense_id=None, excluded_from_spend=False)`. Signed amounts:
+  negative = money out. `kind` is purchase, refund, income, transfer_in, transfer_out,
+  settlement_in, settlement_out or adjustment. `status` is posted or pending.
+- `Snapshot(account_id, amount_minor, currency, as_of: datetime)`.
+- `balance(snapshot, txns) -> int`: snapshot plus that account's posted **and** pending
+  transactions strictly after `as_of`. A currency mismatch raises `ValueError`.
+  Golden: snapshot 100000 at 10:00; −2000 at 09:00 (before, excluded); −3000 at 12:00, −1500
+  pending at 13:00 and +1000 refund at 14:00 (included) → 96500.
+- `is_everyday_spend(txn, account) -> bool`: purchase or refund, on a checking, cash or
+  **credit card** account, not `excluded_from_spend`. Transfers (including card payments),
+  settlements, income and adjustments never count.
+- `spend_amount(txn, my_shares: Mapping[str, int] | None = None) -> int`: positive = spending.
+  A purchase of −5000 → 5000, a refund of +1000 → −1000. A purchase whose `expense_id` is in
+  `my_shares` counts only the user's share (SPEC §7.4).
+- `spending_total(txns, accounts: Mapping[str, Account], my_shares=None) -> int`: sum of
+  `spend_amount` over everyday-spend transactions.
+- `card_bill_amount(account, current_balance_minor) -> tuple[int, bool]`: `(amount, is_estimate)`.
+  The statement balance if known, else the planned payment, else what's owed on the card
+  (`max(0, −current_balance_minor)`) marked as an estimate (SPEC §7.4).
+- Golden: a 5000 dinner on a card, then a 5000 card payment (checking transfer_out −5000 + card
+  transfer_in +5000) → spending total 5000, not 10000; checking drops by 5000.
+
+## `money.spend_rate` (SPEC §7.4, D-009)
+
+`spend_by_day` maps a local date to that day's net everyday spending (positive; refunds make it
+lower or negative). `history_start` is the first day of the user's history.
+
+- `daily_spend(spend_by_day, today, history_start) -> int | None`:
+  `days = min(56, (today − history_start).days)`; under 14 days → `None` (ask the user; the
+  forecast is labelled rough). Otherwise `ceil(max(0, net spend over [today − days, today − 1]) / days)`.
+  Goldens: 123457 over 56 days → 2205. 50000 over 20 days (history_start = today − 20) → 2500.
+- `cautious_daily_spend(spend_by_day, today, history_start, expected) -> int | None`:
+  `N = min(8, days // 7)` blocks of 7 days counted back from yesterday (block 0 = the 7 days ending
+  yesterday); under 2 blocks → `None`. Each block total is floored at 0. `p80` = the sorted totals
+  at position `ceil(0.8 × N)` (1-based, nearest rank). Returns `max(expected, ceil(p80 / 7))`.
+  Goldens: weeks [10000, 12000, 13000, 14000, 15000, 16000, 20000, 30000] with expected 2322 →
+  2858. Weeks [0, 0, 0, 0, 0, 0, 0, 70000] with expected 1250 → 1250.
+
+## `money.forecast` (SPEC §7.4)
+
+- `Bill(day: int, amount_minor: int, ref: str)`: money out, `amount_minor >= 0`.
+- `Income(day: int, amount_minor: int, ref: str, reliable: bool = True)`: money in. Unreliable
+  income stays off the line and is returned as "possible".
+- `Status` (`StrEnum`): `CLEAR = "clear"`, `TIGHT = "tight"`, `TROUBLE = "trouble"`.
+- `forecast(balance, bills, incomes, daily_spend, cautious_daily_spend, buffer, days=35) -> Forecast`
+  - Day 0 is today (the current balance); day 1 is tomorrow. Event days must be in `1..days`.
+  - `expected[d] = expected[d−1] − daily_spend − bills on day d + reliable income on day d`
+    (end-of-day balances; the order of events within a day doesn't matter). `cautious` is the same
+    with `cautious_daily_spend`. Both are tuples of length `days + 1`.
+  - `status`: **Trouble** if any `expected[d] < 0` (d = 0..days); else **Tight** if any
+    `expected[d] < buffer` or any `cautious[d] < 0`; else **Clear**. "Below" is strictly less than.
+  - `low_day`, `low_amount`: the minimum of `expected` (earliest day on ties).
+  - `bill_status: dict[str, Status]`: for a bill on day `b`, the window is days `b..e`, where `e`
+    is the day before the next bill or reliable income on a strictly later day, or `days` if there
+    is none. Same rule over that window. Bills on the same day share a window.
+  - `possible_income: tuple[Income, ...]`: the unreliable incomes.
+- `what_if(balance, bills, incomes, daily_spend, cautious_daily_spend, buffer, extra_minor,
+  extra_day, days=35) -> tuple[Forecast, Forecast]`: (before, after) with an extra purchase on
+  `extra_day`.
+- `amount_to_keep_buffer(f: Forecast, buffer: int) -> int`: `max(0, buffer − f.low_amount)`.
+
+Goldens (SPEC §10; balance 114000, buffer 10000, 35 days, no other events unless stated):
+
+| Inputs | Expected |
+|---|---|
+| 2200/day, rent 90000 on day 9, pay 62000 on day 11 | expected day 9 = 4200, day 10 = 2000 (low point), day 11 = 61800, day 35 = 9000 |
+| same at cautious 3000/day | cautious day 9 = −3000, day 35 = −19000 |
+| status of the above | Tight; `amount_to_keep_buffer` = 8000 |
+| pay on day 12 instead | expected day 11 = −200 → Trouble |
+| pay 62000 is unreliable (irregular, unconfirmed) | not on the line; day 11 = −200 → Trouble; listed in `possible_income` |
+| SPEC §8 board: bills 699 day 2, 90000 day 9, 3500 day 24; pay 62000 days 11 and 25; 2200/day, cautious 3000/day | Spotify Clear (window days 2–8), Rent Tight (window days 9–10: expected 3501 then 1301; cautious −3699 then −6699), Phone Clear (day 24 only: expected 29001, cautious 9801) |
+| same board with buffer 30000 | Phone Tight |
+
+## `money.proposals` (SPEC §2 rule 3)
+
+- `Proposal(id: str, kind: "add_transaction", txn: Txn)`;
+  `LedgerState(transactions: tuple[Txn, ...] = (), applied: frozenset[str] = frozenset())`.
+- `apply(state, proposal) -> LedgerState`: adds the transaction and records `proposal.id` as
+  applied. Applying an already-applied proposal returns the state unchanged. An unknown kind
+  raises `ValueError`. Property: `apply(apply(s, p), p) == apply(s, p)`.
