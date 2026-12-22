@@ -1,4 +1,4 @@
-"""FastAPI entry point: `uv run uvicorn main:app --reload --port 8000` (or `pnpm dev` at the repo root)."""
+"""FastAPI entry point. Run `pnpm dev` at the repo root, or `uv run uvicorn main:app`."""
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
