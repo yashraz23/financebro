@@ -1,0 +1,152 @@
+"""Screenshot intake (SPEC §7.1 step 1): type and size checks, location data stripped, hashing."""
+
+import io
+import struct
+import zlib
+
+import pytest
+from PIL import Image, PngImagePlugin
+
+from pipelines.inbox.image import MAX_BYTES, MAX_PIXELS, ImageRejected, clean_image
+
+SECRET = "40.7128N,74.0060W-device-serial-XYZ"
+
+
+def _png(size: tuple[int, int] = (40, 30), mode: str = "RGB", text: str | None = None) -> bytes:
+    image = Image.new(mode, size, (200, 30, 30, 128) if mode == "RGBA" else (200, 30, 30))
+    info = PngImagePlugin.PngInfo()
+    if text:
+        info.add_text("Comment", text)
+        info.add_itxt("XML:com.adobe.xmp", f"<x:xmpmeta>{text}</x:xmpmeta>")
+    out = io.BytesIO()
+    image.save(out, format="PNG", pnginfo=info)
+    return out.getvalue()
+
+
+def _jpeg_with_gps(size: tuple[int, int] = (40, 20), orientation: int | None = None) -> bytes:
+    image = Image.new("RGB", size, (10, 120, 200))
+    exif = Image.Exif()
+    exif[0x010F] = "PhoneMaker"  # Make
+    exif[0x0131] = SECRET  # Software (any text tag will do as a marker)
+    if orientation is not None:
+        exif[0x0112] = orientation
+    gps = exif.get_ifd(0x8825)
+    gps[1] = "N"
+    gps[2] = (40.0, 42.0, 46.0)
+    gps[3] = "W"
+    gps[4] = (74.0, 0.0, 21.0)
+    out = io.BytesIO()
+    image.save(
+        out,
+        format="JPEG",
+        exif=exif,
+        icc_profile=b"fake-icc-" + SECRET.encode(),
+        xmp=f"<x:xmpmeta>{SECRET}</x:xmpmeta>".encode(),
+        comment=f"comment {SECRET}".encode(),
+    )
+    return out.getvalue()
+
+
+def test_jpeg_location_and_device_data_are_gone() -> None:
+    original = _jpeg_with_gps()
+    assert SECRET.encode() in original  # the test image really carries it
+    cleaned = clean_image(original)
+    assert SECRET.encode() not in cleaned.jpeg
+    assert b"Exif" not in cleaned.jpeg
+    with Image.open(io.BytesIO(cleaned.jpeg)) as out:
+        assert out.format == "JPEG"
+        assert len(out.getexif()) == 0
+        assert "icc_profile" not in out.info
+        assert "xmp" not in out.info
+        assert "comment" not in out.info
+        # No APP1 (EXIF/XMP), APP2 (ICC) or COM segments at all.
+        markers = {m for m, _ in getattr(out, "applist", [])}
+        assert not markers & {"APP1", "APP2", "COM"}
+
+
+def test_png_text_and_xmp_chunks_are_gone() -> None:
+    original = _png(text=SECRET)
+    assert SECRET.encode() in original
+    cleaned = clean_image(original)
+    assert SECRET.encode() not in cleaned.jpeg
+    assert (cleaned.width, cleaned.height) == (40, 30)
+
+
+def test_phone_rotation_is_applied_before_the_tag_is_dropped() -> None:
+    cleaned = clean_image(_jpeg_with_gps(size=(40, 20), orientation=6))  # rotate 90°
+    assert (cleaned.width, cleaned.height) == (20, 40)
+
+
+def test_transparency_is_laid_over_white() -> None:
+    cleaned = clean_image(_png(mode="RGBA"))
+    with Image.open(io.BytesIO(cleaned.jpeg)) as out:
+        assert out.mode == "RGB"
+
+
+def test_tall_scrolling_screenshots_keep_their_full_size() -> None:
+    cleaned = clean_image(_png(size=(1080, 9000)))
+    assert (cleaned.width, cleaned.height) == (1080, 9000)
+
+
+def test_over_16_megapixels_is_refused() -> None:
+    with pytest.raises(ImageRejected) as caught:
+        clean_image(_png(size=(4001, MAX_PIXELS // 4000)))
+    assert caught.value.code == "too_many_pixels"
+
+
+def test_same_pixels_give_the_same_fingerprint_in_any_container() -> None:
+    image = Image.new("RGB", (64, 64), (1, 2, 3))
+    for x in range(64):
+        image.putpixel((x, x), (250, 250, 250))
+    png, webp = io.BytesIO(), io.BytesIO()
+    image.save(png, format="PNG")
+    image.save(webp, format="WEBP", lossless=True)
+    assert clean_image(png.getvalue()).sha256 == clean_image(webp.getvalue()).sha256
+    assert clean_image(png.getvalue()).sha256 != clean_image(_png()).sha256
+
+
+def test_over_10_mb_is_refused_before_opening() -> None:
+    with pytest.raises(ImageRejected) as caught:
+        clean_image(b"\x89PNG\r\n\x1a\n" + b"\0" * MAX_BYTES)
+    assert caught.value.code == "too_large"
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b"GIF89a....", b"%PDF-1.7 ...", b"<svg xmlns='http://www.w3.org/2000/svg'/>", b""],
+)
+def test_other_types_are_refused_by_content_not_name(data: bytes) -> None:
+    with pytest.raises(ImageRejected) as caught:
+        clean_image(data)
+    assert caught.value.code == "unsupported_type"
+
+
+def test_truncated_image_is_refused() -> None:
+    with pytest.raises(ImageRejected) as caught:
+        clean_image(_png()[:60])
+    assert caught.value.code == "not_an_image"
+
+
+def _chunk(kind: bytes, body: bytes) -> bytes:
+    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+
+def test_decompression_bomb_is_refused_from_the_header() -> None:
+    # A tiny file that claims to be 20000 x 20000 pixels (400 MP).
+    header = struct.pack(">IIBBBBB", 20000, 20000, 8, 2, 0, 0, 0)
+    bomb = (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", header)
+        + _chunk(b"IDAT", zlib.compress(b"\0" * 100))
+        + _chunk(b"IEND", b"")
+    )
+    assert len(bomb) < 1000
+    with pytest.raises(ImageRejected) as caught:
+        clean_image(bomb)
+    assert caught.value.code == "too_many_pixels"
+
+
+def test_rejection_messages_never_echo_the_file() -> None:
+    with pytest.raises(ImageRejected) as caught:
+        clean_image(b"not an image " + SECRET.encode())
+    assert SECRET not in str(caught.value)

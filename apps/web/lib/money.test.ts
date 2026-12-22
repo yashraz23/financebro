@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatAbout, formatMinor, parseAmountToMinor } from "./money";
+import { formatAbout, formatMinor, minorToInput, parseAmountToMinor } from "./money";
 import { parseWhatIf } from "./what-if";
 
 describe("formatMinor", () => {
@@ -66,5 +66,15 @@ describe("parseWhatIf", () => {
     const far = parseWhatIf("$400 flight March 3", today, "USD");
     expect(far.ok).toBe(false);
     if (!far.ok) expect(far.error).toContain("between tomorrow");
+  });
+});
+
+describe("minorToInput", () => {
+  it("writes minor units as a plain decimal", () => {
+    expect(minorToInput(2340, "USD")).toBe("23.40");
+    expect(minorToInput(5, "USD")).toBe("0.05");
+    expect(minorToInput(1234, "JPY")).toBe("1234");
+    expect(minorToInput(1234, "KWD")).toBe("1.234");
+    expect(parseAmountToMinor(minorToInput(12345678, "INR"), "INR")).toBe(12345678);
   });
 });

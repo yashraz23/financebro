@@ -17,6 +17,7 @@ ALLOWED = {
     "__future__", "typing", "dataclasses", "enum", "decimal", "fractions", "datetime",
     "calendar", "collections", "itertools", "functools", "operator", "math", "bisect", "heapq",
     "re", "abc", "types",
+    "unicodedata",  # money.parse normalises full-width digits and no-break spaces (pure lookup)
 }  # fmt: skip
 CLOCK_CALLS = {"today", "now", "utcnow", "time", "monotonic", "perf_counter"}
 

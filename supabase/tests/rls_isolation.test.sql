@@ -46,6 +46,15 @@ insert into public.incomes (user_id, name, amount_minor, currency, pattern, next
 insert into public.proposals (user_id, kind, payload, source_lane, dedupe_key) values
   ('11111111-1111-4111-8111-111111111111', 'add_transaction', '{}', 'inbox', 'upload:a:0'),
   ('22222222-2222-4222-8222-222222222222', 'add_transaction', '{}', 'inbox', 'upload:b:0');
+insert into public.uploads (id, user_id, image_sha256, width, height, byte_size) values
+  ('a5000000-0000-4000-8000-00000000000a', '11111111-1111-4111-8111-111111111111', repeat('a', 64), 390, 844, 1000),
+  ('b5000000-0000-4000-8000-00000000000b', '22222222-2222-4222-8222-222222222222', repeat('b', 64), 390, 844, 1000);
+insert into public.upload_images (upload_id, user_id, bytes) values
+  ('a5000000-0000-4000-8000-00000000000a', '11111111-1111-4111-8111-111111111111', 'ÿd8ffa0'),
+  ('b5000000-0000-4000-8000-00000000000b', '22222222-2222-4222-8222-222222222222', 'ÿd8ffb0');
+insert into public.llm_usage (user_id, role, model, cost_micro_usd) values
+  ('11111111-1111-4111-8111-111111111111', 'reader', 'test/model', 100),
+  ('22222222-2222-4222-8222-222222222222', 'reader', 'test/model', 200);
 
 -- Group G1: A (owner), B, and a guest. Group G2: C only.
 insert into public.groups (id, created_by, name, kind) values
@@ -151,6 +160,10 @@ select set_config('request.jwt.claims', '{"sub":"22222222-2222-4222-8222-2222222
 select results_eq('select user_id from public.profiles', $$ values ('22222222-2222-4222-8222-222222222222'::uuid) $$, 'B sees only their own profile, not fellow member A''s');
 select results_eq('select merchant from public.transactions', $$ values ('Book Nook') $$, 'B does not see A''s transactions');
 select results_eq('select name from public.accounts', $$ values ('B checking') $$, 'B does not see A''s accounts');
+select results_eq('select image_sha256 from public.uploads', $$ values (repeat('b', 64)) $$, 'B sees only their own uploads');
+select results_eq('select upload_id from public.upload_images', $$ values ('b5000000-0000-4000-8000-00000000000b'::uuid) $$, 'B cannot read A''s screenshot');
+select results_eq('select cost_micro_usd from public.llm_usage', $$ values (200::bigint) $$, 'B sees only their own AI usage');
+select is(public._test_affected($$ delete from public.upload_images where upload_id = 'a5000000-0000-4000-8000-00000000000a' $$), 0, 'B cannot delete A''s screenshot');
 select results_eq('select name from public.bills', $$ values ('Phone') $$, 'B does not see A''s bills');
 select results_eq('select name from public.incomes', $$ values ('Pension') $$, 'B does not see A''s incomes');
 select results_eq('select description from public.expenses', $$ values ('Groceries') $$, 'B sees the shared group expense');

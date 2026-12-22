@@ -5,6 +5,7 @@ from pathlib import Path
 
 API_DIR = Path(__file__).resolve().parents[1]
 ADMIN_ALLOWED = {"demo", "pipelines", "tests"}  # seeding, scheduled jobs (M5), test fixtures
+# ...except pipelines/inbox and services/, which serve user requests (checked below).
 
 
 def _py_files() -> list[Path]:
@@ -26,8 +27,11 @@ def _imports(path: Path) -> set[str]:
 def test_only_jobs_and_seeding_import_the_admin_connection() -> None:
     offenders = []
     for path in _py_files():
-        top = path.relative_to(API_DIR).parts[0]
-        if top in ADMIN_ALLOWED or path.name == "admin_db.py":
+        parts = path.relative_to(API_DIR).parts
+        # pipelines/inbox serves user requests (it runs as the user), so it is not a job.
+        if parts[:2] == ("pipelines", "inbox") or parts[0] == "services":
+            pass
+        elif parts[0] in ADMIN_ALLOWED or path.name == "admin_db.py":
             continue
         if any(name.startswith("core.admin_db") for name in _imports(path)):
             offenders.append(str(path.relative_to(API_DIR)))

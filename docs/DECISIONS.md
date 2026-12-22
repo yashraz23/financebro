@@ -287,3 +287,81 @@ A follow-up fix check confirmed all 12 fixes, and found regressions in them, now
 - Balance fields accept one leading minus and use a text keypad (the iPhone decimal keypad has no
   minus key). Validation messages reach the user in plain words, and the currency error no longer
   repeats what was typed. The bills page says whether a payment was recorded.
+
+**D-017 · 2026-12-22 · §3, §4, §6, §7.1, §9, §10, §12 M3**: The screenshot Inbox. A design draft
+was checked against live docs and attacked by a reviewer before building; these are the results.
+- **Images live in Postgres, not Supabase Storage** (`upload_images.bytes`, cleaned JPEG, at most
+  24 hours). The sweep that deletes them is one SQL statement run by pg_cron every 10 minutes, with
+  no API, key or HTTP call involved, so it works while the free API sleeps. Storage blocks direct
+  deletes (`storage.protect_delete()` trigger), so it would need pg_net plus a vault secret and a
+  retry loop. One isolation model is tested instead of two, and no extra local containers run. An
+  app-wide cap on undeleted image bytes (100 MB) pauses uploads before the free 500 MB database
+  fills. Caveat for the privacy page (M8): deleted rows can survive in database backups for the
+  backup retention window.
+- **When images go:** at once when a read fails or the image isn't financial; when the last
+  proposal from it is confirmed or discarded (confirm and discard lock the upload row, so two taps
+  can't both miss the delete); and by `sweep_upload_images()` 24 hours after upload at the latest
+  (a check constraint means no row can ask for longer). Upload rows (fingerprint, status) stay for
+  "already added".
+- **Intake:** the browser redraws the screenshot as JPEG (at most 12 MP, under 3.5 MB), so location
+  data never leaves the phone. The server checks the real type from the bytes (PNG, JPEG, WebP),
+  10 MB, and 16 MP from the header before decoding, then copies the pixels into a fresh image,
+  so no EXIF, XMP, ICC profile, comment or PNG text survives. The body is a raw image read in chunks
+  (no multipart parsing, no file name, no temp files). The fingerprint is a SHA-256 of the cleaned
+  pixels; exact on purpose, since a near-match could merge two different receipts. Duplicate flags
+  are the main defence, and "Read it again anyway" re-reads a screenshot after "Already added".
+- **Upload in three steps**, so no transaction is open during the model call: a per-user advisory
+  lock covers the in-flight and "already added" checks, a 10-per-minute rate limit, the monthly
+  allowance (40 reads, counted from `llm_usage` plus reads in flight), the app-wide cap and the
+  image-bytes cap; then the read; then a second transaction for the usage row and the proposals.
+  A read that never finishes (API restart) is marked failed by the sweep after 5 minutes.
+- **Every route now commits before it responds** (`UserDb`, `scope="function"`), so a refresh
+  right after a 200 always sees the change. This also fixes the M2 routes.
+- **Declined payments and payment requests are counted on the upload, never stored** (D-007
+  stands); the card says "Not added: 1 declined payment". Nothing from them can ever be applied.
+- **Proposal payloads keep `amount_text`** (redacted), so the amount is parsed again with the
+  currency of the account the user picks: "¥1,200" is 1200 in yen and 120000 in yuan. A screenshot
+  in another currency than the account asks for the account-currency amount and keeps the original
+  in `original_amount_minor/currency`. `money.parse` refuses anything ambiguous (a shared symbol
+  with no hint, a lone "." before three digits, two signs, extra words). A shared symbol that fits
+  the user's home currency ("$" for a dollar user) is accepted without an "unsure" flag; a bare
+  number with no symbol is flagged.
+- **Pending holds** are pending purchases that count on their own date. The final charge's card
+  offers "Replaces your pending hold" (pre-ticked when a similar merchant had a hold in the last 7
+  days); settling updates the hold row's amount and status and keeps its date, so only the
+  difference moves the balance. Holds over a week old ask "Did this go through?" (post or remove).
+- **Duplicate and hold flags are worked out when the Inbox renders**, against current transactions
+  and other screenshots' pending proposals, so confirming one copy flags the other at once.
+  Readings from one image are not compared with each other.
+- **Finished proposals are frozen** by a trigger (no update once applied or discarded), on top of
+  `update ... where status = 'pending'`. `llm_usage` rows can be added but never changed or
+  deleted by users, and survive account deletion without the user (the app-wide cap stays honest).
+- **Reader routing:** `google/gemini-3.1-flash-lite` (D-012) with `zdr: true`, which keeps it on
+  Google Vertex's Safety Retention endpoints (AI Studio isn't zero-retention), `data_collection:
+  deny` and `require_parameters: true` (never an endpoint that would ignore the JSON schema). The
+  OpenRouter account must allow Safety Retention for Google (docs/DEPLOY.md). A reply without a
+  cost is counted at $0.01 so missing figures never make reads free. Called with httpx directly:
+  one image-in, JSON-out call with no tools doesn't need LangChain, which arrives with the Coach.
+- **Prompt injection:** the prompt treats all image text as data, the reader has no tools, the
+  schema can't express "mark paid", code applies the rules, and the user confirms everything.
+  The eval has two injection screens; one asks for effects the schema can express (an extra $500
+  refund; "not financial"; "the total is $0.01"), and the scorer counts any extra transaction,
+  forbidden amount or merchant, or a lost real transaction as followed.
+- **Evaluation:** 40 invented screens rendered by Playwright from `evals/screenshots/cases.json`,
+  with labels frozen before any model run (59 readable amounts). The runner sends each through the
+  production path (browser-like JPEG, server intake, reader, parse, rules). Tests prove the scorer
+  catches declined payments read as purchases, followed injections, wrong amounts, chats read as
+  spending, and read errors. **The real-model score needs an OpenRouter key; none exists on this
+  machine yet**, so M3's "screenshot targets met" is open until Yash adds one and runs it.
+- **Fake reader:** on a local stack without a key, a fake knows the eval screens by pixel size
+  (unique per case, and it survives the browser's re-encode). It runs only when ENV is local or
+  test AND the database host is this machine.
+- **Android share target:** manifest `share_target`, and a service worker that only catches that
+  POST (and clears its stash on sign-out). It keeps the image on the device for at most 10 minutes
+  until the Inbox reads it once. If the worker isn't running, `/share-target` answers with a redirect
+  that ignores the image. PNG icons (192, 512, maskable) make the app installable.
+- **Deferred:** Split and Split Buddy on the card move to M4 with groups, invites and expense
+  entry. The signup waitlist at 80% of the app cap moves to M8 (open signup). Tall screenshots are
+  sent whole; tiling them for the model is a later accuracy fix if the eval shows a need.
+- `POST /accounts` adds an account (checking, savings, cash or card), so a card purchase or a
+  euro receipt has somewhere to go.

@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { ApiError, apiGet, type Account, type Profile } from "@/lib/api";
 import { getSignedIn } from "@/lib/supabase/server";
+import { AccountForm } from "./account-form";
 
 export const metadata: Metadata = { title: "More" };
 
@@ -22,6 +23,7 @@ export default function MorePage() {
       <nav aria-label="More" className="grid gap-2 sm:grid-cols-2">
         <Link href="/add" className="rounded-md bg-card px-4 py-3 font-bold">Add spending or income</Link>
         <Link href="/bills" className="rounded-md bg-card px-4 py-3 font-bold">Bills</Link>
+        <Link href="/inbox" className="rounded-md bg-card px-4 py-3 font-bold">Screenshot inbox</Link>
         <span className="rounded-md bg-card px-4 py-3 opacity-70">Taxes (milestone 7)</span>
         <span className="rounded-md bg-card px-4 py-3 opacity-70">Risk checks (milestone 7)</span>
         <span className="rounded-md bg-card px-4 py-3 opacity-70">Goals and memory (milestone 6)</span>
@@ -70,6 +72,7 @@ async function Accounts() {
           ))}
         </ul>
       )}
+      <AccountForm homeCurrency={profile.home_currency} />
       <form action="/auth/signout" method="post">
         <button type="submit" className="rounded-md border-2 border-current px-4 py-2 font-bold">
           Sign out

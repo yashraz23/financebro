@@ -209,7 +209,7 @@ Every table has `id`, `created_at`, and `user_id` or `group_id`. Row-level secur
 | `expenses`, `expense_shares` | payer, total, split method, each person's share |
 | `settlements` | from, to, amount, currency, method note |
 | `proposals` | kind, payload, reason, source lane, status, applied_at |
-| `uploads` | image hash, storage path, status, delete_after |
+| `uploads` | image hash, storage path, status, delete_after. *(v2.2)* The image itself sits in Postgres (`upload_images`) for at most 24 hours and pg_cron deletes it, not Supabase Storage (DECISIONS D-017) |
 | `goals` | name, target, deadline, saved so far |
 | `memories` | category, key, text, embedding |
 | `alerts` | type, unique key, severity, sent_at, channel |
@@ -271,11 +271,11 @@ class ScreenshotResult(BaseModel):
 
 3. Code parses `amount_text` into cents. If it can't, the field stays blank.
 4. Code checks for duplicates: same amount, similar merchant, within 2 days. Possible duplicates get flagged, never silently dropped.
-5. Split Buddy suggests a split if it looks shared.
+5. Split Buddy suggests a split if it looks shared. *(v2.2)* Arrives in M4 with groups and expense entry (D-017).
 6. The user sees a card: **Confirm**, **Edit**, **Split** or **Discard**.
 7. The image is deleted on confirm or discard, or after 24 hours.
 
-**Rules:** declined payments and payment requests never become spending. Refunds are positive. Pending holds are marked pending and matched to the final charge later. Never save full card or account numbers, even if they're visible.
+**Rules:** declined payments and payment requests never become spending. *(v2.2)* They are counted on the upload and shown as "Not added", never stored (D-007, D-017). Refunds are positive. Pending holds are marked pending and matched to the final charge later. Never save full card or account numbers, even if they're visible.
 
 ### 7.2 Splits
 

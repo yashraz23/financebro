@@ -146,3 +146,62 @@ export const apiGet = <T>(path: string, token: string) => call<T>("GET", path, t
 export const apiPost = <T>(path: string, token: string, body: unknown) => call<T>("POST", path, token, body);
 export const apiDelete = (path: string, token: string) => call<void>("DELETE", path, token);
 export const apiPatch = <T>(path: string, token: string, body: unknown) => call<T>("PATCH", path, token, body);
+
+// ---- Inbox (SPEC §7.1) -------------------------------------------------------------------------
+
+export type ProposalKind = "purchase" | "refund" | "transfer_in" | "transfer_out";
+
+export type Seen = {
+  id: string;
+  source: "transaction" | "proposal";
+  amount_minor: number;
+  currency: string;
+  merchant: string | null;
+  date: string;
+};
+
+export type InboxProposal = {
+  id: string;
+  kind: ProposalKind;
+  pending: boolean;
+  amount_minor: number | null;
+  currency: string | null;
+  amount_text: string | null;
+  merchant: string | null;
+  occurred_on: string | null;
+  suggested_date: string;
+  category: string;
+  unsure_about: string[];
+  account_id: string | null;
+  duplicates: Seen[];
+  replaces_hold: Seen | null;
+};
+
+export type InboxUpload = {
+  id: string;
+  created_at: string;
+  status: "reading" | "ready" | "not_financial" | "failed" | "done";
+  error_code: string | null;
+  declined_count: number;
+  request_count: number;
+  dropped: number;
+  has_image: boolean;
+  image_deleted_by: string;
+  proposals: InboxProposal[];
+};
+
+export type OldHold = {
+  id: string;
+  amount_minor: number;
+  currency: string;
+  merchant: string | null;
+  date: string;
+  account_name: string;
+};
+
+export type Inbox = {
+  allowance: { used: number; limit: number };
+  accounts: Account[];
+  uploads: InboxUpload[];
+  old_holds: OldHold[];
+};

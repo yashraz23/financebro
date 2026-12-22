@@ -33,6 +33,9 @@ class User:
     token: str
     account_id: str
     bill_id: str
+    upload_id: str
+    proposal_id: str
+    hold_id: str
 
 
 def _admin_headers() -> dict[str, str]:
@@ -67,6 +70,42 @@ def _make_user(label: str) -> User:
             ),
             {"u": user_id, "n": f"{label} bill"},
         ).scalar_one()
+        # A screenshot with its image, one inbox proposal read from it, and a pending hold.
+        upload_id = conn.execute(
+            text(
+                "insert into public.uploads (user_id, image_sha256, width, height, byte_size,"
+                " status) values (:u, :h, 10, 10, 4, 'ready') returning id"
+            ),
+            {"u": user_id, "h": uuid.uuid4().hex * 2},
+        ).scalar_one()
+        conn.execute(
+            text(
+                "insert into public.upload_images (upload_id, user_id, bytes) values (:id, :u, :b)"
+            ),
+            {"id": upload_id, "u": user_id, "b": b"\xff\xd8\xff\xd9"},
+        )
+        proposal_id = conn.execute(
+            text(
+                "insert into public.proposals (user_id, kind, payload, source_lane, dedupe_key,"
+                " upload_id) values (:u, 'add_transaction', cast(:p as jsonb), 'inbox', :k, :id)"
+                " returning id"
+            ),
+            {
+                "u": user_id,
+                "p": '{"kind": "purchase", "amount_minor": 100, "currency": "USD"}',
+                "k": f"upload:{upload_id}:0",
+                "id": upload_id,
+            },
+        ).scalar_one()
+        hold_id = conn.execute(
+            text(
+                "insert into public.transactions (user_id, account_id, amount_minor, currency,"
+                " kind, occurred_at, source, status)"
+                " values (:u, :a, -100, 'USD', 'purchase', now(), 'manual', 'pending')"
+                " returning id"
+            ),
+            {"u": user_id, "a": account_id},
+        ).scalar_one()
     token = httpx.post(
         f"{s.supabase_url}/auth/v1/token?grant_type=password",
         headers={"apikey": s.supabase_secret_key},
@@ -74,7 +113,16 @@ def _make_user(label: str) -> User:
         timeout=10,
     )
     token.raise_for_status()
-    return User(user_id, email, token.json()["access_token"], str(account_id), str(bill_id))
+    return User(
+        user_id,
+        email,
+        token.json()["access_token"],
+        str(account_id),
+        str(bill_id),
+        str(upload_id),
+        str(proposal_id),
+        str(hold_id),
+    )
 
 
 @pytest.fixture(scope="module")
@@ -118,12 +166,17 @@ def _api_routes() -> list[tuple[str, str]]:
 OTHER_USERS_ID: dict[str, Callable[[User], str]] = {
     "account_id": lambda u: u.account_id,
     "bill_id": lambda u: u.bill_id,
+    "upload_id": lambda u: u.upload_id,
+    "proposal_id": lambda u: u.proposal_id,
+    "transaction_id": lambda u: u.hold_id,
 }
 
 # A valid body for every id route that takes one, so the test proves 404 (not just a 422).
 SAMPLE_BODIES: dict[tuple[str, str], dict[str, object]] = {
     ("POST", "/bills/{bill_id}/paid"): {"due_on": "2027-01-01"},
     ("POST", "/accounts/{account_id}/balance"): {"amount_minor": 1},
+    ("POST", "/proposals/{proposal_id}/confirm"): {"account_id": str(uuid.uuid4())},
+    ("POST", "/holds/{transaction_id}"): {"went_through": True},
 }
 
 

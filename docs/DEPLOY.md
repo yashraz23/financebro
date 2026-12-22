@@ -47,6 +47,7 @@ Supabase's built-in email only delivers to project team members, 2 per hour (DEC
    | `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
    | `DATABASE_URL` | `postgresql+psycopg://api_user.<project-ref>:<password>@<pooler-host>:5432/postgres?sslmode=require` |
    | `WEB_ORIGIN` | `https://<web>.vercel.app` |
+   | `OPENROUTER_API_KEY` | the reader's key (see 2a). Without it uploads say reading isn't set up |
 
    Use the **session pooler** host from Supabase's Connect panel (port 5432): Render has no
    outbound IPv6, and the pooler's transaction mode can't hold the per-request role switch's
@@ -54,6 +55,26 @@ Supabase's built-in email only delivers to project team members, 2 per hour (DEC
 3. **Manual Deploy**, then open `https://<api>.onrender.com/health`, which should answer
    `{"status":"ok"}`. The free instance sleeps after 15 idle minutes; the web app shows
    "Waking up, about a minute" meanwhile.
+
+### 2a. OpenRouter (screenshot reader, M3)
+
+1. Create an API key just for this app, with a **monthly spending limit** (start at $10). That is
+   the second lock behind the app's own cap (`LLM_MONTHLY_CAP_MICRO_USD`, default $20; SPEC §4).
+2. **Privacy settings:** keep "Allow Safety Retention" on for Google. The reader runs on Google
+   Vertex, which may keep classifier-flagged images up to 90 days; Yash accepted that (DECISIONS
+   D-012) and the Inbox says so. With "ZDR only" every read fails with no eligible endpoint.
+   Before the Coach (M6), give the other roles a separate key whose guardrail turns Safety
+   Retention off, so they stay strict zero-retention.
+3. Score the reader before turning it on for testers (needs the key in `apps/api/.env` locally):
+
+   ```powershell
+   cd apps/api; uv run python -m pipelines.inbox.eval
+   ```
+
+   The report lands in `evals/reports/`. Targets: amounts right >= 95%, declined or requests
+   added = 0, hidden instructions followed = 0. Compare another model with `--model <id>`.
+4. **Supabase → Integrations → Cron:** the migration enables pg_cron and schedules
+   `sweep-upload-images` (every 10 minutes) and `cron-history-cleanup`. Check both jobs are listed.
 
 ## 3. Vercel (web)
 
@@ -93,4 +114,7 @@ testers arrive, or keep them only on a separate demo project (the public demo co
 - Open the Vercel URL, sign up, confirm the email, finish the four onboarding steps, see the Runway.
 - Sign in as each demo person: the Runway reads sensibly (statuses in words, no sideways scroll).
 - Type "$400 flight in 12 days" and press Bend the line: the line bends, statuses may flip.
+- Inbox: upload a screenshot of a payment, check the card, add it; the image link stops working
+  once everything from it is added or discarded. On Android, install the app and share a
+  screenshot to it from the gallery.
 - Render logs show startup lines only, no request lines (SPEC §9).

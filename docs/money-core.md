@@ -10,6 +10,45 @@ ISO 4217 code (SPEC §2 rule 2). FX rates are `decimal.Decimal`. Rules come from
 - `minor_unit_exponent(code: str) -> int`: USD 2, JPY 0, KWD 3; unknown codes raise
   `UnknownCurrencyError`.
 
+## `money.parse` (SPEC §7.1 step 3, M3)
+
+`parse_amount_text(text: str | None, currency_hint: str | None = None) -> ParsedAmount | None`.
+`ParsedAmount(minor: int, currency: str, negative: bool)`; `minor` is the magnitude (never
+negative), `negative` says the text showed a minus. The Screenshot Reader copies amounts exactly
+as shown; this turns them into minor units. **Anything ambiguous returns `None`** so the amount
+stays blank and the user is asked (SPEC §2 rule 8). Rules, in order:
+
+1. `None`, empty, or longer than 64 characters → `None`. Text is NFKC-normalised (full-width
+   digits, no-break spaces) and Unicode minus/dash characters count as `-`. Digits must be ASCII
+   0-9 after that. An unknown `currency_hint` → `None`.
+2. Sign: one `-` or `+` before or after the number, or between a leading symbol and the number
+   (`-$5`, `$-5`, `5.00-`, `+$20`), or accounting parentheses `($12.00)`. Two signs, or a sign
+   inside parentheses, → `None`.
+3. Currency: an ISO code from the minor-unit table, or a symbol from `SYMBOLS`, at the start or
+   end (`USD 23.40`, `23,40 €`). A symbol with one code (`€`, `₹`, `US$`) names it; a shared one
+   (`$`, `¥`, `£`, `Rs`, `kr`) needs the hint to be one of its codes. A code or one-code symbol
+   that disagrees with the hint → `None`. A symbol and a code together (`$23.40 USD`) are fine
+   when exactly one code fits both. No marker → the hint; no marker and no hint → `None`. Any
+   other letters or symbols (`Total $5`, an unknown code) → `None`.
+4. Number: digits with grouping by `,` `.` space or apostrophe, in groups of three (`1,234,567`)
+   or Indian groups (`1,23,45,678`). Any other grouping → `None`.
+   - Both `.` and `,` present: the last one is the decimal point and appears once.
+   - One separator appearing several times: grouping, no decimals.
+   - One separator appearing once, followed by exactly three digits: exponent 0 → grouping;
+     exponent 2 → grouping if it is `,`, `None` if it is `.` (`1.234` is a thousand in Germany
+     and a typo elsewhere); exponent 3 → decimal if it is `.`, `None` if it is `,`.
+   - Otherwise one separator is the decimal point. Fewer decimals than the currency has are
+     padded (`$5.5` → 550). More are allowed only if the extra digits are zeros (`¥1,234.00` →
+     1234, `¥1.5` → `None`).
+5. More than `10^13` minor units → `None`.
+
+Goldens: `$23.40`+USD → 2340 USD; `$23.40` with no hint → `None`; `US$23.40` → 2340 USD;
+`€1.234,56` → 123456 EUR; `1 234,56 €` → 123456 EUR; `₹1,23,456.78` → 12345678 INR;
+`Rs. 450`+INR → 45000; `-$5.00`, `$-5.00`, `5.00-`, `($12.00)` → negative; `(-$5)` → `None`;
+`¥1,234`+JPY → 1234; `¥1.5`+JPY → `None`; `KWD 1.234` → 1234 KWD; `1,234`+USD → 123400;
+`1.234`+EUR → `None`; `€23.40`+USD → `None`; `−$23.40 USD` → 2340 USD negative;
+`$23.40 EUR` → `None`; `12,34.56` → `None`; `Total $5` → `None`.
+
 ## `money.fx`
 
 - `convert(amount_minor: int, from_currency: str, to_currency: str, rate: Decimal) -> int`
