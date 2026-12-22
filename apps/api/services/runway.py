@@ -121,7 +121,7 @@ def build_runway(inputs: RunwayInputs, extra: tuple[int, date] | None = None) ->
     cash_balance = sum(balance(snapshots[a.id], inputs.transactions) for a in with_balance)
 
     # Freshness: the newest thing we know (a snapshot or a later transaction) across the cash
-    # accounts. A quiet account (no recent spending) is not stale, so this is the newest, not the oldest.
+    # accounts. A quiet account (no recent spending) is not stale: newest wins, not oldest.
     def _fresh(account_id: str) -> datetime:
         latest = snapshots[account_id].as_of
         for t in inputs.transactions:
