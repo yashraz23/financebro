@@ -2,25 +2,30 @@
 
 Pure code: no I/O, no clock (the caller passes the user's local `today`), no AI. The rules that
 must never bend live here, not in the prompt:
-- declined payments and payment requests never become spending (they become `ignored_item`
-  proposals whose only action is Dismiss);
+- declined payments and payment requests never become spending: they are only counted, never
+  stored (DECISIONS D-007), so nothing about them can be applied;
 - refunds and money in are positive, purchases and money out negative (the kind sets the sign);
-- pending holds are pending purchases, matched to a final charge later;
+- pending holds become pending purchases, settled by the final charge later;
 - amounts come from money.parse; anything unclear stays blank and is listed in `unsure_about`;
-- long digit runs (card and account numbers) are never stored, only the last four digits.
+- long digit runs (card and account numbers) are never stored, only the last four digits;
+- nothing the model wrote is stored raw: every string is cleaned, cut to length or mapped to a
+  fixed list.
+
+Duplicate and hold flags are not decided here: they depend on what else exists when the user
+looks, so the Inbox computes them each time it renders (pipelines.inbox.dedupe).
 """
 
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Any, Literal
+from typing import Any
 
 from money.currency import MINOR_UNIT_EXPONENTS
 from money.parse import parse_amount_text
-from pipelines.inbox.dedupe import Seen, find_duplicates, find_hold
 from pipelines.inbox.schema import MAX_TRANSACTIONS, ReadTransaction, ScreenshotResult
 
+PAYLOAD_VERSION = 1
 CATEGORIES = (
     "groceries", "dining", "transport", "shopping", "bills", "entertainment", "health",
     "travel", "education", "personal", "income", "transfer", "other",
@@ -49,8 +54,11 @@ TXN_KIND = {
     "purchase": "purchase", "pending_hold": "purchase", "refund": "refund",
     "transfer_in": "transfer_in", "transfer_out": "transfer_out",
 }  # fmt: skip
-MONEY_OUT = {"purchase", "transfer_out"}
+MONEY_OUT = frozenset({"purchase", "transfer_out"})
+# 8+ digits, optionally split by single spaces or dashes ("4111 1111 1111 1234"), and IBANs.
+# Dots and commas are left alone so amounts like "1.234.567,89" survive.
 _LONG_NUMBER = re.compile(r"(?<!\d)\d(?:[ -]?\d){7,}(?!\d)")
+_IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}\b")
 
 
 @dataclass(frozen=True)
@@ -65,39 +73,41 @@ class Context:
     today: date  # the user's local date
     home_currency: str | None
     accounts: Sequence[AccountRef]
-    seen: Sequence[Seen]  # recent transactions and other uploads' pending proposals
-
-
-@dataclass(frozen=True)
-class Draft:
-    kind: Literal["add_transaction", "ignored_item"]
-    payload: dict[str, Any]
 
 
 @dataclass(frozen=True)
 class Interpretation:
-    drafts: list[Draft]
+    drafts: list[dict[str, Any]]  # add_transaction payloads, in the order they were read
+    declined: int  # declined payments seen: counted, never stored
+    requests: int  # payment requests seen: counted, never stored
     dropped: int  # readings past MAX_TRANSACTIONS, reported to the user rather than hidden
 
 
 def interpret(result: ScreenshotResult, ctx: Context) -> Interpretation:
     if not result.is_financial:
-        return Interpretation(drafts=[], dropped=0)
+        return Interpretation(drafts=[], declined=0, requests=0, dropped=0)
     kept = result.transactions[:MAX_TRANSACTIONS]
-    drafts = [_draft(t, ctx) for t in kept]
-    return Interpretation(drafts=drafts, dropped=len(result.transactions) - len(kept))
+    drafts = [_payload(t, ctx) for t in kept if t.kind not in ("declined", "payment_request")]
+    return Interpretation(
+        drafts=drafts,
+        declined=sum(t.kind == "declined" for t in kept),
+        requests=sum(t.kind == "payment_request" for t in kept),
+        dropped=len(result.transactions) - len(kept),
+    )
 
 
 def redact_numbers(text: str) -> str:
     """Card and account numbers become "•••• 1234" (SPEC §7.1: never save full numbers)."""
+    text = _IBAN.sub(lambda m: "•••• " + re.sub(r"\W", "", m.group())[-4:], text)
     return _LONG_NUMBER.sub(lambda m: "•••• " + re.sub(r"\D", "", m.group())[-4:], text)
 
 
-def clean_merchant(name: str | None) -> str | None:
-    if name is None:
+def clean_text(value: str | None, limit: int) -> str | None:
+    """Model text made safe to store: no control characters, numbers redacted, cut to length."""
+    if value is None:
         return None
-    text = "".join(ch for ch in name if ord(ch) >= 32 and ord(ch) != 127)
-    text = " ".join(redact_numbers(text).split())[:120]
+    text = "".join(ch for ch in value if ord(ch) >= 32 and ord(ch) != 127)
+    text = " ".join(redact_numbers(text).split())[:limit]
     return text or None
 
 
@@ -111,66 +121,46 @@ def category_for(suggested: str) -> str:
     return "other"
 
 
-def _draft(t: ReadTransaction, ctx: Context) -> Draft:
+def signed(kind: str, amount_minor: int) -> int:
+    return -amount_minor if kind in MONEY_OUT else amount_minor
+
+
+def suggest_account(currency: str | None, accounts: Sequence[AccountRef]) -> str | None:
+    if currency is None:
+        return None
+    matching = [a for a in accounts if a.currency == currency]
+    for kind in ACCOUNT_PREFERENCE:
+        for account in matching:
+            if account.type == kind:
+                return account.id
+    return None
+
+
+def _payload(t: ReadTransaction, ctx: Context) -> dict[str, Any]:
     unsure = {UNSURE_NAMES[f] for f in t.unsure_about if f in UNSURE_NAMES}
     reader_currency = _known_currency(t.currency)
     if t.currency and reader_currency is None:
         unsure.add("currency")
 
     amount, currency, negative = _amount(t.amount_text, reader_currency, ctx, unsure)
-    merchant = clean_merchant(t.merchant)
-    on = _local_date(t, ctx, unsure)
-
-    if t.kind in ("declined", "payment_request"):
-        return Draft(
-            kind="ignored_item",
-            payload={
-                "read_kind": t.kind,
-                "amount_minor": amount,
-                "currency": currency,
-                "merchant": merchant,
-                "occurred_on": on.isoformat() if on else None,
-            },
-        )
-
     kind = TXN_KIND[t.kind]
     if negative and kind in ("refund", "transfer_in"):
         unsure.add("kind")  # the screen shows money out but the reader said money in
-    payload: dict[str, Any] = {
+    on = _local_date(t, ctx, unsure)
+    return {
         "kind": kind,
         "pending": t.kind == "pending_hold",
+        # Kept (redacted) so the amount can be parsed again with the currency of the account the
+        # user picks: "¥1,200" is 1200 yen but 120000 fen.
+        "amount_text": clean_text(t.amount_text, 64),
         "amount_minor": amount,
         "currency": currency,
-        "merchant": merchant,
+        "merchant": clean_text(t.merchant, 120),
         "occurred_on": on.isoformat() if on else None,
         "category": category_for(t.suggested_category),
         "unsure_about": sorted(unsure),
-        "account_id": _suggest_account(currency, ctx.accounts),
-        "duplicate_of": [],
-        "replaces_hold_id": None,
+        "account_id": suggest_account(currency, ctx.accounts),
     }
-    if amount is not None and currency is not None:
-        signed = -amount if kind in MONEY_OUT else amount
-        day = on or ctx.today
-        payload["duplicate_of"] = [
-            {
-                "ref": s.ref,
-                "source": s.source,
-                "amount_minor": abs(s.amount_minor),
-                "merchant": s.merchant,
-                "on": s.on.isoformat(),
-            }
-            for s in find_duplicates(signed, currency, merchant, day, ctx.seen)
-        ]
-        if kind == "purchase" and not payload["pending"]:
-            hold = find_hold(signed, currency, merchant, day, ctx.seen)
-            payload["replaces_hold_id"] = hold.ref if hold else None
-            if hold is not None:
-                # The hold is what the final charge replaces, not a duplicate of it.
-                payload["duplicate_of"] = [
-                    d for d in payload["duplicate_of"] if d["ref"] != hold.ref
-                ]
-    return Draft(kind="add_transaction", payload=payload)
 
 
 def _known_currency(code: str | None) -> str | None:
@@ -200,18 +190,16 @@ def _local_date(t: ReadTransaction, ctx: Context, unsure: set[str]) -> date | No
         unsure.add("date")
         return None
     day = t.occurred_at.date()  # as shown on screen, which is the user's local time
-    if not ctx.today - timedelta(days=366) <= day <= ctx.today + timedelta(days=1):
+    earliest, latest = ctx.today - timedelta(days=366), ctx.today + timedelta(days=1)
+    if day > latest:
+        # "Dec 28" read in early January with this year's number: it was last year.
+        try:
+            last_year = day.replace(year=day.year - 1)
+        except ValueError:  # Feb 29
+            last_year = day.replace(year=day.year - 1, day=28)
+        if earliest <= last_year <= latest:
+            return last_year
+    if not earliest <= day <= latest:
         unsure.add("date")  # a misread year, or a date in the future
         return None
     return day
-
-
-def _suggest_account(currency: str | None, accounts: Sequence[AccountRef]) -> str | None:
-    if currency is None:
-        return None
-    matching = [a for a in accounts if a.currency == currency]
-    for kind in ACCOUNT_PREFERENCE:
-        for account in matching:
-            if account.type == kind:
-                return account.id
-    return None

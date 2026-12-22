@@ -1,9 +1,15 @@
 """Possible duplicates and pending-hold matches (SPEC §7.1 step 4 and Rules). Pure code, no AI.
 
-- A possible duplicate is the same amount, in the same currency and direction, with a similar
-  merchant, within 2 days. It is flagged on the card, never dropped silently.
+- A possible duplicate is the same signed amount in the same currency (so a refund never matches
+  a purchase), with a similar merchant, within 2 local days. A missing merchant on either side
+  still counts as a possible match. It is flagged on the card, never dropped silently.
 - A pending hold is matched to a later final charge from a similar merchant within 7 days; the
-  amounts may differ (a $1 fuel hold, a tip added at a restaurant).
+  amounts may differ (a $1 fuel hold, a tip added at a restaurant). The match is only a
+  suggestion: the user ticks "Replaces your pending hold" on the card.
+- Flags are worked out each time the Inbox is shown, against current transactions and every
+  other upload's pending proposals, so confirming one copy flags the other at once. Readings from
+  the same image are not compared with each other: two identical lines on one statement are two
+  purchases.
 """
 
 import re
@@ -35,6 +41,7 @@ class Seen:
     merchant: str | None
     on: date
     pending: bool = False  # a pending hold (transactions.status = 'pending')
+    upload_id: str | None = None  # for proposals: readings from one image never flag each other
 
 
 def normalize_merchant(name: str | None) -> str:
@@ -101,3 +108,30 @@ def find_hold(
     if not holds:
         return None
     return max(holds, key=lambda s: (s.amount_minor == amount_minor, s.on, s.ref))
+
+
+@dataclass(frozen=True)
+class Flags:
+    duplicates: list[Seen]
+    hold: Seen | None
+
+
+def flags_for(
+    ref: str,
+    upload_id: str | None,
+    amount_minor: int,
+    currency: str,
+    merchant: str | None,
+    on: date,
+    pending: bool,
+    seen: Sequence[Seen],
+) -> Flags:
+    """Duplicate and hold flags for one pending proposal (amount signed, money out negative)."""
+    others = [s for s in seen if s.ref != ref and (upload_id is None or s.upload_id != upload_id)]
+    hold = None if pending else find_hold(amount_minor, currency, merchant, on, others)
+    duplicates = [
+        s
+        for s in find_duplicates(amount_minor, currency, merchant, on, others)
+        if hold is None or s.ref != hold.ref  # the hold it replaces is not also a duplicate
+    ]
+    return Flags(duplicates=duplicates, hold=hold)

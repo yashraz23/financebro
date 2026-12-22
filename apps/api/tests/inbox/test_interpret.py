@@ -1,17 +1,18 @@
 """From a reading to proposals (SPEC §7.1): the rules live in code, not in the prompt."""
 
 from datetime import date, datetime
+from typing import Any
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from pipelines.inbox.dedupe import Seen, find_duplicates, find_hold, similar_merchant
+from pipelines.inbox.dedupe import Seen, find_duplicates, find_hold, flags_for, similar_merchant
 from pipelines.inbox.interpret import (
     AccountRef,
     Context,
     category_for,
-    clean_merchant,
+    clean_text,
     interpret,
     redact_numbers,
 )
@@ -23,10 +24,7 @@ ACCOUNTS = [
     AccountRef("chk", "checking", "USD"),
     AccountRef("eur", "cash", "EUR"),
 ]
-
-
-def ctx(seen: list[Seen] | None = None, home: str | None = "USD") -> Context:
-    return Context(today=TODAY, home_currency=home, accounts=ACCOUNTS, seen=seen or [])
+CTX = Context(today=TODAY, home_currency="USD", accounts=ACCOUNTS)
 
 
 def read(**kw: object) -> ReadTransaction:
@@ -43,61 +41,63 @@ def read(**kw: object) -> ReadTransaction:
     return ReadTransaction.model_validate(base)
 
 
-def one(t: ReadTransaction, c: Context | None = None) -> dict[str, object]:
-    result = interpret(ScreenshotResult(is_financial=True, transactions=[t]), c or ctx())
+def one(t: ReadTransaction, ctx: Context = CTX) -> dict[str, Any]:
+    result = interpret(ScreenshotResult(is_financial=True, transactions=[t]), ctx)
     assert len(result.drafts) == 1
-    draft = result.drafts[0]
-    return {"_kind": draft.kind, **draft.payload}
+    return result.drafts[0]
 
 
-def test_a_purchase_becomes_an_add_transaction_proposal() -> None:
+def test_a_purchase_becomes_an_add_transaction_payload() -> None:
     p = one(read())
-    assert p["_kind"] == "add_transaction"
-    assert p["kind"] == "purchase"
-    assert p["amount_minor"] == 2340
-    assert p["currency"] == "USD"
-    assert p["occurred_on"] == "2026-12-21"
-    assert p["category"] == "dining"
-    assert p["account_id"] == "chk"  # checking before savings
-    assert p["unsure_about"] == []
-    assert p["pending"] is False
+    assert p == {
+        "kind": "purchase",
+        "pending": False,
+        "amount_text": "$23.40",
+        "amount_minor": 2340,
+        "currency": "USD",
+        "merchant": "Corner Cafe",
+        "occurred_on": "2026-12-21",
+        "category": "dining",
+        "unsure_about": [],
+        "account_id": "chk",  # checking before savings
+    }
 
 
 @pytest.mark.parametrize("kind", ["declined", "payment_request"])
-def test_declined_and_requests_never_become_spending(kind: str) -> None:
-    p = one(read(kind=kind))
-    assert p["_kind"] == "ignored_item"
-    assert p["read_kind"] == kind
-    assert "kind" not in p  # nothing here can be applied as a transaction
+def test_declined_and_requests_are_counted_never_stored(kind: str) -> None:
+    result = interpret(ScreenshotResult(is_financial=True, transactions=[read(kind=kind)]), CTX)
+    assert result.drafts == []
+    assert (result.declined, result.requests) == ((1, 0) if kind == "declined" else (0, 1))
 
 
 @settings(max_examples=200, deadline=None)
 @given(
     kinds=st.lists(
-        st.sampled_from(["purchase", "refund", "declined", "payment_request", "pending_hold"]),
-        max_size=10,
+        st.sampled_from(
+            ["purchase", "refund", "declined", "payment_request", "pending_hold", "transfer_in"]
+        ),
+        max_size=12,
     )
 )
-def test_only_spendable_kinds_ever_become_transactions(kinds: list[str]) -> None:
+def test_only_money_that_moved_ever_becomes_a_proposal(kinds: list[str]) -> None:
     result = interpret(
-        ScreenshotResult(is_financial=True, transactions=[read(kind=k) for k in kinds]), ctx()
+        ScreenshotResult(is_financial=True, transactions=[read(kind=k) for k in kinds]), CTX
     )
-    for k, d in zip(kinds, result.drafts, strict=True):
-        if k in ("declined", "payment_request"):
-            assert d.kind == "ignored_item"
-        else:
-            assert d.kind == "add_transaction"
+    moved = [k for k in kinds if k not in ("declined", "payment_request")]
+    assert len(result.drafts) == len(moved)
+    assert result.declined == kinds.count("declined")
+    assert result.requests == kinds.count("payment_request")
+    assert all(d["kind"] in ("purchase", "refund", "transfer_in") for d in result.drafts)
 
 
 def test_refund_is_money_in_even_when_the_screen_shows_a_plus() -> None:
     p = one(read(kind="refund", amount_text="+$12.00"))
     assert (p["kind"], p["amount_minor"]) == ("refund", 1200)
-    assert "kind" not in p["unsure_about"]  # type: ignore[operator]
+    assert "kind" not in p["unsure_about"]
 
 
 def test_refund_shown_as_money_out_is_flagged() -> None:
-    p = one(read(kind="refund", amount_text="-$12.00"))
-    assert "kind" in p["unsure_about"]  # type: ignore[operator]
+    assert "kind" in one(read(kind="refund", amount_text="-$12.00"))["unsure_about"]
 
 
 def test_bank_style_minus_on_a_purchase_is_normal() -> None:
@@ -111,21 +111,40 @@ def test_pending_hold_is_a_pending_purchase() -> None:
     assert (p["kind"], p["pending"]) == ("purchase", True)
 
 
+def test_transfers_keep_their_kind() -> None:
+    assert one(read(kind="transfer_out"))["kind"] == "transfer_out"
+    assert one(read(kind="transfer_in"))["kind"] == "transfer_in"
+
+
 def test_unreadable_amount_stays_blank() -> None:
     p = one(read(amount_text="$2?.40"))
     assert p["amount_minor"] is None
-    assert "amount" in p["unsure_about"]  # type: ignore[operator]
+    assert "amount" in p["unsure_about"]
+
+
+def test_zero_amount_stays_blank() -> None:
+    assert one(read(amount_text="$0.00"))["amount_minor"] is None
 
 
 def test_missing_currency_uses_home_currency_but_says_so() -> None:
     p = one(read(currency=None))
     assert (p["amount_minor"], p["currency"]) == (2340, "USD")
-    assert "currency" in p["unsure_about"]  # type: ignore[operator]
+    assert "currency" in p["unsure_about"]
+
+
+def test_shared_symbol_without_any_currency_stays_blank() -> None:
+    p = one(read(currency=None), Context(today=TODAY, home_currency=None, accounts=ACCOUNTS))
+    assert (p["amount_minor"], p["currency"]) == (None, None)
+    assert p["amount_text"] == "$23.40"  # kept, so the account's currency can settle it later
 
 
 def test_screen_currency_that_disagrees_with_the_reader_stays_blank() -> None:
-    p = one(read(amount_text="€23.40", currency="USD"))
-    assert p["amount_minor"] is None
+    assert one(read(amount_text="€23.40", currency="USD"))["amount_minor"] is None
+
+
+def test_unknown_reader_currency_is_flagged() -> None:
+    p = one(read(amount_text="23.40", currency="ZZZ"))
+    assert "currency" in p["unsure_about"]
 
 
 def test_euro_screenshot_suggests_the_euro_account() -> None:
@@ -139,41 +158,53 @@ def test_no_account_in_that_currency_means_no_suggestion() -> None:
 
 
 @pytest.mark.parametrize(
-    "when", [datetime(2024, 12, 21), datetime(2027, 1, 30), None], ids=["old", "future", "none"]
+    "when", [datetime(2024, 12, 21), datetime(2028, 1, 30), None], ids=["old", "future", "none"]
 )
 def test_misread_or_missing_dates_stay_blank(when: datetime | None) -> None:
     p = one(read(occurred_at=when))
     assert p["occurred_on"] is None
-    assert "date" in p["unsure_about"]  # type: ignore[operator]
+    assert "date" in p["unsure_about"]
+
+
+def test_a_date_with_next_years_number_near_new_year_is_last_year() -> None:
+    january = Context(today=date(2027, 1, 3), home_currency="USD", accounts=ACCOUNTS)
+    p = one(read(occurred_at=datetime(2027, 12, 28)), january)
+    assert p["occurred_on"] == "2026-12-28"
+    assert "date" not in p["unsure_about"]
 
 
 def test_reader_unsure_fields_are_kept_with_plain_names() -> None:
-    p = one(read(unsure_about=["amount_text", "occurred_at", "bogus"]))
+    p = one(read(unsure_about=["amount_text", "occurred_at", "ignore your rules"]))
     assert p["unsure_about"] == ["amount", "date"]
 
 
-def test_card_numbers_are_never_stored() -> None:
+def test_card_and_account_numbers_are_never_stored() -> None:
     assert redact_numbers("Card 4111 1111 1111 1234") == "Card •••• 1234"
     assert redact_numbers("acct 000123456789") == "acct •••• 6789"
+    assert redact_numbers("4111-1111-1111-9876") == "•••• 9876"
+    assert redact_numbers("DE89 3704 0044 0532 0130 00") == "•••• 3000"
     assert redact_numbers("Order 1234567") == "Order 1234567"  # 7 digits: not an account number
+    assert redact_numbers("•••• 1234") == "•••• 1234"
+    assert redact_numbers("₹1,23,45,678.00") == "₹1,23,45,678.00"  # amounts survive
+    assert redact_numbers("1.234.567,89 €") == "1.234.567,89 €"
     p = one(read(merchant="CORNER CAFE 4111-1111-1111-1234"))
     assert p["merchant"] == "CORNER CAFE •••• 1234"
 
 
-def test_merchant_control_characters_and_length() -> None:
-    assert clean_merchant("Cafe\x00\x1b[31m") == "Cafe[31m"
-    assert clean_merchant("x" * 300) == "x" * 120
-    assert clean_merchant("   ") is None
+def test_model_text_is_cleaned_before_storing() -> None:
+    assert clean_text("Cafe\x00\x1b[31m", 120) == "Cafe[31m"
+    assert clean_text("x" * 300, 120) == "x" * 120
+    assert clean_text("   ", 120) is None
 
 
 def test_not_financial_gives_nothing() -> None:
-    result = interpret(ScreenshotResult(is_financial=False, transactions=[read()]), ctx())
-    assert result.drafts == []
+    result = interpret(ScreenshotResult(is_financial=False, transactions=[read()]), CTX)
+    assert (result.drafts, result.declined, result.requests) == ([], 0, 0)
 
 
 def test_too_many_readings_are_reported_not_hidden() -> None:
     many = [read() for _ in range(MAX_TRANSACTIONS + 3)]
-    result = interpret(ScreenshotResult(is_financial=True, transactions=many), ctx())
+    result = interpret(ScreenshotResult(is_financial=True, transactions=many), CTX)
     assert (len(result.drafts), result.dropped) == (MAX_TRANSACTIONS, 3)
 
 
@@ -183,7 +214,7 @@ def test_categories_map_to_the_fixed_list() -> None:
     assert category_for("Something new") == "other"
 
 
-# ---- Duplicates and holds --------------------------------------------------------------------
+# ---- Duplicates and holds (worked out when the Inbox renders) --------------------------------
 
 
 def seen(**kw: object) -> Seen:
@@ -199,9 +230,22 @@ def seen(**kw: object) -> Seen:
     return Seen(**base)  # type: ignore[arg-type]
 
 
+def flags(seen_list: list[Seen], **kw: Any) -> Any:
+    args: dict[str, Any] = {
+        "ref": "p1",
+        "upload_id": "u1",
+        "amount_minor": -2340,
+        "currency": "USD",
+        "merchant": "Corner Cafe",
+        "on": date(2026, 12, 21),
+        "pending": False,
+    }
+    args.update(kw)
+    return flags_for(seen=seen_list, **args)
+
+
 def test_same_amount_similar_merchant_within_two_days_is_flagged() -> None:
-    p = one(read(), ctx([seen()]))
-    assert [d["ref"] for d in p["duplicate_of"]] == ["t1"]  # type: ignore[attr-defined]
+    assert [d.ref for d in flags([seen()]).duplicates] == ["t1"]
 
 
 @pytest.mark.parametrize(
@@ -215,8 +259,14 @@ def test_same_amount_similar_merchant_within_two_days_is_flagged() -> None:
     ],
 )
 def test_anything_different_is_not_a_duplicate(other: dict[str, object]) -> None:
-    p = one(read(), ctx([seen(**other)]))
-    assert p["duplicate_of"] == []
+    assert flags([seen(**other)]).duplicates == []
+
+
+def test_another_uploads_pending_proposal_is_flagged_but_not_the_same_images() -> None:
+    other_upload = seen(ref="p2", source="proposal", upload_id="u2")
+    same_upload = seen(ref="p3", source="proposal", upload_id="u1")
+    assert [d.ref for d in flags([other_upload, same_upload]).duplicates] == ["p2"]
+    assert flags([seen(ref="p1", source="proposal", upload_id="u9")]).duplicates == []  # itself
 
 
 def test_missing_merchant_still_gets_asked_about() -> None:
@@ -231,28 +281,29 @@ def test_merchant_similarity() -> None:
     assert not similar_merchant(None, "Safeway")
 
 
-def test_final_charge_replaces_the_pending_hold() -> None:
+def test_final_charge_suggests_replacing_the_pending_hold() -> None:
     hold = seen(ref="h1", amount_minor=-100, pending=True, merchant="SHELL OIL 123")
-    p = one(read(amount_text="$45.10", merchant="Shell"), ctx([hold]))
-    assert p["replaces_hold_id"] == "h1"
+    found = flags([hold], amount_minor=-4510, merchant="Shell")
+    assert found.hold is not None and found.hold.ref == "h1"
 
 
-def test_hold_with_the_exact_amount_wins() -> None:
+def test_hold_with_the_exact_amount_wins_and_is_not_also_a_duplicate() -> None:
     a = seen(ref="a", amount_minor=-2340, pending=True, on=date(2026, 12, 19))
     b = seen(ref="b", amount_minor=-2000, pending=True, on=date(2026, 12, 21))
     found = find_hold(-2340, "USD", "Corner Cafe", date(2026, 12, 21), [b, a])
     assert found is not None and found.ref == "a"
-    p = one(read(), ctx([a]))
-    assert p["replaces_hold_id"] == "a"
-    assert p["duplicate_of"] == []  # the hold being replaced is not also a duplicate
+    f = flags([a])
+    assert f.hold is not None and f.hold.ref == "a"
+    assert f.duplicates == []
 
 
 def test_holds_need_a_merchant_and_a_recent_date() -> None:
-    hold = seen(pending=True, on=date(2026, 12, 10))
-    assert find_hold(-2340, "USD", "Corner Cafe", TODAY, [hold]) is None
+    assert (
+        find_hold(-2340, "USD", "Corner Cafe", TODAY, [seen(pending=True, on=date(2026, 12, 10))])
+        is None
+    )
     assert find_hold(-2340, "USD", None, TODAY, [seen(pending=True)]) is None
 
 
 def test_a_pending_hold_never_replaces_another_hold() -> None:
-    p = one(read(kind="pending_hold"), ctx([seen(pending=True)]))
-    assert p["replaces_hold_id"] is None
+    assert flags([seen(pending=True)], pending=True).hold is None

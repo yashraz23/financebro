@@ -1,7 +1,8 @@
 """Screenshot intake: check, clean and fingerprint an uploaded image (SPEC §7.1 step 1).
 
-- Only PNG, JPEG and WebP, at most 10 MB and 40 megapixels (checked from the header, before
-  decoding, so a decompression bomb is refused without being expanded).
+- Only PNG, JPEG and WebP, at most 10 MB and 16 megapixels (checked from the header, before
+  decoding, so a decompression bomb is refused without being expanded). The browser already
+  scales screenshots to 12 MP; tall scrolling screenshots keep their full width.
 - The pixels are copied into a fresh image and saved as JPEG, so nothing from the original file
   survives: no EXIF (location, device), no XMP, no ICC profile, no PNG text chunks.
 - The fingerprint is a SHA-256 of the cleaned pixels, so the same screenshot sent twice is
@@ -17,9 +18,10 @@ from typing import Literal
 from PIL import Image, ImageOps
 
 MAX_BYTES = 10 * 1024 * 1024
-MAX_PIXELS = 40_000_000
-MAX_EDGE = 3000  # long edge after cleaning; phone screenshots are ~2800 px tall
+MAX_PIXELS = 16_000_000  # decoded RGB ~48 MB: safe on a 512 MB server
 JPEG_QUALITY = 92
+
+Image.MAX_IMAGE_PIXELS = MAX_PIXELS  # Pillow's own guard as a backstop to the header check
 
 RejectCode = Literal["too_large", "unsupported_type", "too_many_pixels", "not_an_image"]
 
@@ -81,13 +83,12 @@ def clean_image(data: bytes) -> CleanImage:
     except (OSError, SyntaxError, ValueError, EOFError, Warning):
         raise ImageRejected("not_an_image") from None
 
-    if max(rgb.size) > MAX_EDGE:
-        rgb.thumbnail((MAX_EDGE, MAX_EDGE), Image.Resampling.LANCZOS)
     fresh = Image.new("RGB", rgb.size, "white")
     fresh.paste(rgb)  # a new image carries no metadata from the original
     digest = hashlib.sha256(f"{fresh.width}x{fresh.height}:".encode() + fresh.tobytes())
     out = io.BytesIO()
-    fresh.save(out, format="JPEG", quality=JPEG_QUALITY, subsampling=0)
+    # comment=b"": Pillow copies a source JPEG's COM marker unless told not to.
+    fresh.save(out, format="JPEG", quality=JPEG_QUALITY, subsampling=0, comment=b"")
     return CleanImage(out.getvalue(), fresh.width, fresh.height, digest.hexdigest())
 
 

@@ -7,7 +7,7 @@ import zlib
 import pytest
 from PIL import Image, PngImagePlugin
 
-from pipelines.inbox.image import MAX_BYTES, MAX_EDGE, ImageRejected, clean_image
+from pipelines.inbox.image import MAX_BYTES, MAX_PIXELS, ImageRejected, clean_image
 
 SECRET = "40.7128N,74.0060W-device-serial-XYZ"
 
@@ -42,6 +42,7 @@ def _jpeg_with_gps(size: tuple[int, int] = (40, 20), orientation: int | None = N
         exif=exif,
         icc_profile=b"fake-icc-" + SECRET.encode(),
         xmp=f"<x:xmpmeta>{SECRET}</x:xmpmeta>".encode(),
+        comment=f"comment {SECRET}".encode(),
     )
     return out.getvalue()
 
@@ -57,6 +58,10 @@ def test_jpeg_location_and_device_data_are_gone() -> None:
         assert len(out.getexif()) == 0
         assert "icc_profile" not in out.info
         assert "xmp" not in out.info
+        assert "comment" not in out.info
+        # No APP1 (EXIF/XMP), APP2 (ICC) or COM segments at all.
+        markers = {m for m, _ in getattr(out, "applist", [])}
+        assert not markers & {"APP1", "APP2", "COM"}
 
 
 def test_png_text_and_xmp_chunks_are_gone() -> None:
@@ -78,9 +83,15 @@ def test_transparency_is_laid_over_white() -> None:
         assert out.mode == "RGB"
 
 
-def test_large_images_are_scaled_down() -> None:
-    cleaned = clean_image(_png(size=(MAX_EDGE + 1000, 500)))
-    assert max(cleaned.width, cleaned.height) == MAX_EDGE
+def test_tall_scrolling_screenshots_keep_their_full_size() -> None:
+    cleaned = clean_image(_png(size=(1080, 9000)))
+    assert (cleaned.width, cleaned.height) == (1080, 9000)
+
+
+def test_over_16_megapixels_is_refused() -> None:
+    with pytest.raises(ImageRejected) as caught:
+        clean_image(_png(size=(4001, MAX_PIXELS // 4000)))
+    assert caught.value.code == "too_many_pixels"
 
 
 def test_same_pixels_give_the_same_fingerprint_in_any_container() -> None:
