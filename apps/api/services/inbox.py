@@ -553,7 +553,7 @@ def split_buddy(
         for member_id, weight in latest.shares
         if active_seats is None or member_id in active_seats
     ]
-    if not people:
+    if len(people) < 2:  # a "split" with only the user would just be their own purchase
         return None
     # Exact amounts belonged to that total, and weights no longer add up once someone has left:
     # then the same people split equally fits a new one.

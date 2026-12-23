@@ -557,8 +557,15 @@ select lives_ok($$ select public.remove_member((select id from public.group_memb
   'Fay (an owner) removes Eve');
 select is((select ended_on from public.recurring_expenses where id = (select v from _ids where k = 'rep3')), current_date,
   'a repeat the removed person was in stops, so nobody keeps being charged for it');
-select is((select snapshot ->> 'reason' from public.group_activity where recurring_id = (select v from _ids where k = 'rep3') and action = 'repeat_stopped'),
-  'member_left', 'the history says why it stopped');
+select results_eq(
+  $$ select snapshot ->> 'reason', snapshot ->> 'display_name', actor_member_id is null
+     from public.group_activity where recurring_id = (select v from _ids where k = 'rep3') and action = 'repeat_stopped' $$,
+  $$ values ('member_removed'::text, 'Eve'::text, true) $$,
+  'the history says it stopped because Eve was removed (not that someone stopped it)'
+);
+reset role;
+select ok((select revoked_at is not null from public.group_invites where token_hash = sha256('tok-spare'::bytea)),
+  'links the removed owner made are stopped for good');
 reset role;
 set local role authenticated;
 select public._login('e5555555-5555-4555-8555-555555555555');
@@ -568,6 +575,38 @@ select throws_ok(
   $$ select public.claim_invite(sha256('tok-spare'::bytea)) $$, 'SP410', null,
   'a removed owner cannot use a link they made to get back in'
 );
+-- A demoted owner's links stay dead even if they're made owner again.
+reset role;
+set local role authenticated;
+select public._login('f6666666-6666-4666-8666-666666666666');
+insert into _ids select 'seat_spare2', public.add_guest((select v from _ids where k = 'g3'), 'Spare 2');
+select public.set_member_role((select v from _ids where k = 'seat_f'), 'owner');
+reset role;
+insert into auth.users (id, email, raw_app_meta_data, raw_user_meta_data) values
+  ('a7777777-7777-4777-8777-777777777777', 'g@splits.test', '{}', '{}');
+set local role authenticated;
+select public._login('f6666666-6666-4666-8666-666666666666');
+select isnt(public.issue_invite((select v from _ids where k = 'seat_spare'), sha256('tok-g'::bytea)), null, 'Fay invites a new person');
+reset role;
+set local role authenticated;
+select public._login('a7777777-7777-4777-8777-777777777777');
+select is(public.claim_invite(sha256('tok-g'::bytea)), (select v from _ids where k = 'g3'), 'Gil joins');
+reset role;
+set local role authenticated;
+select public._login('f6666666-6666-4666-8666-666666666666');
+select lives_ok($$ select public.set_member_role((select v from _ids where k = 'seat_spare'), 'owner') $$, 'Fay makes Gil an owner');
+reset role;
+set local role authenticated;
+select public._login('a7777777-7777-4777-8777-777777777777');
+select isnt(public.issue_invite((select v from _ids where k = 'seat_spare2'), sha256('tok-gil'::bytea)), null, 'Gil makes a link');
+reset role;
+set local role authenticated;
+select public._login('f6666666-6666-4666-8666-666666666666');
+select lives_ok($$ select public.set_member_role((select v from _ids where k = 'seat_spare'), 'member') $$, 'Fay steps Gil down');
+select lives_ok($$ select public.set_member_role((select v from _ids where k = 'seat_spare'), 'owner') $$, 'and makes Gil an owner again');
+reset role;
+select ok((select revoked_at is not null from public.group_invites where token_hash = sha256('tok-gil'::bytea)),
+  'the link Gil made before stepping down stays stopped');
 
 -- ===== Account deletion keeps every group owned, or removes groups nobody can reach =====
 reset role;
@@ -579,7 +618,16 @@ insert into _ids select 'g2', id from x;
 insert into public.group_members (group_id, user_id, display_name, position, role) values
   ((select v from _ids where k = 'g2'), 'c3333333-3333-4333-8333-333333333333', 'C', 0, 'owner'),
   ((select v from _ids where k = 'g2'), 'd4444444-4444-4444-8444-444444444444', 'D', 1, 'member');
+select public._run(
+  'with x as (insert into public.recurring_expenses (group_id, created_by, payer_member_id, description, total_minor, currency, split_method, freq, anchor_date)
+     values ((select v from _ids where k = ''g2''), ''c3333333-3333-4333-8333-333333333333'', (select id from public.group_members where display_name = ''C'' and group_id = (select v from _ids where k = ''g2'')), ''Van'', 1000, ''USD'', ''equal'', ''weekly'', current_date + 3) returning id)
+   insert into _ids select ''rep_c'', id from x',
+  'insert into public.recurring_expense_shares (group_id, recurring_id, member_id, amount_minor)
+   select (select v from _ids where k = ''g2''), (select v from _ids where k = ''rep_c''), m.id, 500
+   from public.group_members m where m.group_id = (select v from _ids where k = ''g2'')');
 delete from auth.users where id = 'c3333333-3333-4333-8333-333333333333';
+select ok((select ended_on is not null from public.recurring_expenses where id = (select v from _ids where k = 'rep_c')),
+  'deleting an account stops the repeats that person was in');
 select is((select role from public.group_members where group_id = (select v from _ids where k = 'g2') and display_name = 'D'),
   'owner', 'when the only owner deletes their account, the next person becomes owner');
 delete from auth.users where id = 'd4444444-4444-4444-8444-444444444444';

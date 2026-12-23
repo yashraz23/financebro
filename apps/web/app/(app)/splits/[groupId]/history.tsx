@@ -86,6 +86,8 @@ function describe(a: Activity, name: Namer): string {
     case "repeat_added":
       return `${who} set up ${str(s.description)} (${money(s.total_minor, s.currency)}) ${FREQ_LABEL[s.freq as keyof typeof FREQ_LABEL] ?? ""}.`;
     case "repeat_stopped":
+      if (s.reason === "member_left") return `${str(s.description)} stopped because ${str(s.display_name)} left.`;
+      if (s.reason === "member_removed") return `${str(s.description)} stopped because ${str(s.display_name)} was removed.`;
       return `${who} stopped ${str(s.description)}.`;
   }
 }

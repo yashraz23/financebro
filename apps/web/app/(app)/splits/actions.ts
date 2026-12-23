@@ -91,12 +91,13 @@ export async function revokeInvite(groupId: string, memberId: string): Promise<A
 export type PreviewOutcome =
   | { kind: "preview"; preview: InvitePreview }
   | { kind: "final"; message: string } // the link is invalid or no longer works: forget it
-  | { kind: "retry"; message: string }; // waking up, offline or signed out: keep it and try again
+  | { kind: "retry"; message: string } // waking up or offline: keep it and try again
+  | { kind: "signin" }; // the session ended: keep it and sign in again
 
 // The invite token travels only in request bodies, never in a URL (it isn't logged anywhere).
 export async function previewInvite(token: string): Promise<PreviewOutcome> {
   const session = await getSignedIn();
-  if (!session) return { kind: "retry", message: "Your session has ended. Sign in again." };
+  if (!session) return { kind: "signin" };
   try {
     return { kind: "preview", preview: await apiPost<InvitePreview>("/invites/preview", session.accessToken, { token }) };
   } catch (error) {

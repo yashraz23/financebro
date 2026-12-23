@@ -167,7 +167,10 @@ export function GroupView({ group, accounts }: { group: Group; accounts: Account
               </ul>
               {b.even && !b.settled && (
                 <p className="mt-2 text-sm">
-                  Everyone is even overall. Simplify debts (in the group settings) would clear these payments.
+                  Everyone is even overall.{" "}
+                  {group.is_owner
+                    ? "Turning on Simplify debts (in the group settings) would clear these payments."
+                    : "An owner can turn on Simplify debts to clear these payments."}
                 </p>
               )}
               {b.debts.length > 0 && (

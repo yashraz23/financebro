@@ -81,7 +81,7 @@ async function SplitsSection() {
           <ul data-testid="split-totals">
             {list.totals.map((t) => (
               <li key={t.currency}>
-                <Amounts text={myBalanceWords(t.net_minor, t.currency)} />
+                <Amounts text={myBalanceWords(t.net_minor, t.currency, t.open)} />
               </li>
             ))}
           </ul>

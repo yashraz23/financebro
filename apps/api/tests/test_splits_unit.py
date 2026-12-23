@@ -42,3 +42,4 @@ def test_split_buddy_drops_people_who_left_and_falls_back_to_equal() -> None:
     assert [p["member_id"] for p in without_c["participants"]] == ["A", "B"]
     assert all(p["value"] is None for p in without_c["participants"])
     assert split_buddy(past, "Corner Cafe", set()) is None
+    assert split_buddy(past, "Corner Cafe", {"A"}) is None  # a "split" with only the user

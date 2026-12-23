@@ -49,10 +49,24 @@ def _repeat_start(value: date) -> date:
     return value
 
 
+def _not_blank(value: str) -> str:
+    """Names and descriptions are trimmed and must have something in them."""
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError("this can't be blank")
+    return stripped
+
+
+def _blank_to_none(value: str | None) -> str | None:
+    return (value or "").strip() or None
+
+
 Currency = Annotated[str, AfterValidator(_currency)]
 ExpenseDate = Annotated[date, AfterValidator(_expense_date)]
 RepeatStart = Annotated[date, AfterValidator(_repeat_start)]
-Name = Annotated[SafeText, Field(min_length=1, max_length=60)]
+Name = Annotated[SafeText, Field(min_length=1, max_length=60), AfterValidator(_not_blank)]
+GroupName = Annotated[SafeText, Field(min_length=1, max_length=80), AfterValidator(_not_blank)]
+Description = Annotated[SafeText, Field(min_length=1, max_length=120), AfterValidator(_not_blank)]
 
 
 def _call[T](fn: Callable[[], T]) -> T:
@@ -66,14 +80,14 @@ def _call[T](fn: Callable[[], T]) -> T:
 
 
 class NewGroup(BaseModel):
-    name: SafeText = Field(min_length=1, max_length=80)
+    name: GroupName
     kind: GroupKind = "other"
     my_name: Name
     guests: list[Name] = Field(default_factory=list, max_length=20)  # added in the same go
 
 
 class GroupChange(BaseModel):
-    name: SafeText | None = Field(default=None, min_length=1, max_length=80)
+    name: GroupName | None = None
     kind: GroupKind | None = None
     simplify_debts: bool | None = None
 
@@ -184,7 +198,7 @@ class ParticipantIn(BaseModel):
 
 
 class ExpenseIn(BaseModel):
-    description: SafeText = Field(min_length=1, max_length=120)
+    description: Description
     total_minor: int = Field(
         gt=0, le=MAX_MINOR, description="always positive; refund sets the sign"
     )
@@ -252,7 +266,9 @@ class NewSettlement(BaseModel):
     amount_minor: int = Field(gt=0, le=MAX_MINOR)
     currency: Currency
     occurred_on: ExpenseDate
-    method_note: SafeText | None = Field(default=None, max_length=120)
+    method_note: Annotated[SafeText | None, AfterValidator(_blank_to_none)] = Field(
+        default=None, max_length=120
+    )
 
 
 @router.post("/groups/{group_id}/settlements", status_code=status.HTTP_201_CREATED)

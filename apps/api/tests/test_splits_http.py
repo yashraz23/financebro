@@ -589,6 +589,13 @@ def test_bad_input_is_refused_not_a_server_error(
         },
     )
     assert huge.status_code == 422
+    blanks = [
+        {"name": "   ", "my_name": "Ana"},
+        {"name": "ok", "my_name": " ", "guests": ["Bo"]},
+        {"name": "ok", "my_name": "Ana", "guests": ["  "]},
+    ]
+    for blank in blanks:
+        assert client.post("/groups", headers=a.auth, json=blank).status_code == 422
     for path, body in (
         ("/groups", '{"name": "ok", "my_name": "\\udfff"}'),
         (f"/groups/{gid}/members", '{"display_name": "\\udfff"}'),
@@ -666,7 +673,10 @@ def test_group_list_says_when_payments_are_still_open(
             ),
             201,
         )
-    mine = next(g for g in _ok(client.get("/groups", headers=a.auth))["groups"] if g["id"] == gid)
+    listed = _ok(client.get("/groups", headers=a.auth))
+    # (This person has other groups too, so only the flag is checked, not the total.)
+    assert next(t for t in listed["totals"] if t["currency"] == "USD")["open"] is True
+    mine = next(g for g in listed["groups"] if g["id"] == gid)
     assert mine["seats"] == 3
     assert mine["my_balances"] == [{"currency": "USD", "net_minor": 0, "open": True}]
     detail = _group(client, a, gid)["balances"][0]

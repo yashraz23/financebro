@@ -38,11 +38,12 @@ export function ExpenseForm({
 }) {
   const editing = expense !== undefined;
   const me = group.my_member_id;
-  // People who left are offered only where an expense being changed still has them (as payer or
-  // in the split), so the form never shows someone else in their place.
-  const active = group.members.filter(
-    (m) => m.status !== "left" || m.id === expense?.payer_member_id || expense?.shares.some((s) => s.member_id === m.id),
-  );
+  // People who left aren't offered for anything new. An expense being changed keeps showing them
+  // where it already has them: as its payer (so the form never shows someone else in their place)
+  // or in its split.
+  const inSplit = (id: string) => expense?.shares.some((s) => s.member_id === id) ?? false;
+  const active = group.members.filter((m) => m.status !== "left" || inSplit(m.id));
+  const payers = group.members.filter((m) => m.status !== "left" || m.id === expense?.payer_member_id);
   const [description, setDescription] = useState(expense?.description ?? "");
   const [currency, setCurrency] = useState(expense?.currency ?? group.default_currency ?? "");
   const [amountText, setAmountText] = useState(expense ? minorToInput(Math.abs(expense.total_minor), expense.currency) : "");
@@ -208,7 +209,7 @@ export function ExpenseForm({
         <label className="flex flex-col gap-1">
           <span className="font-bold">Paid by</span>
           <select value={payer} onChange={(e) => setPayer(e.target.value)} className={field}>
-            {active.map((m) => (
+            {payers.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.status === "you" ? `You (${m.display_name})` : m.status === "left" ? `${m.display_name} (left)` : m.display_name}
               </option>

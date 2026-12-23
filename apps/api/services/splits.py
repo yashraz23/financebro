@@ -202,6 +202,25 @@ def _seats(db: Session, group_id: UUID) -> list[Seat]:
     ]  # fmt: skip
 
 
+def _seats_for(db: Session, group_ids: list[UUID]) -> dict[str, list[Seat]]:
+    """Seats of several groups in one query, each list in seat order."""
+    out: dict[str, list[Seat]] = {str(g): [] for g in group_ids}
+    if not group_ids:
+        return out
+    for r in db.execute(
+        text(
+            "select id, group_id, display_name, position, role, user_id, left_at"
+            " from public.group_members where group_id = any(:g) order by group_id, position"
+        ),
+        {"g": group_ids},
+    ).mappings():
+        out[str(r["group_id"])].append(
+            Seat(str(r["id"]), r["display_name"], r["position"], r["role"], _s(r["user_id"]),
+                 r["left_at"])
+        )  # fmt: skip
+    return out
+
+
 def _my_user_id(db: Session) -> str:
     return str(db.execute(text("select auth.uid()")).scalar_one())
 
@@ -455,10 +474,12 @@ def list_groups(db: Session) -> dict[str, Any]:
         ).mappings()
     )
     books = _load_books(db, [r["id"] for r in rows])
+    seats_by_group = _seats_for(db, [r["id"] for r in rows])
     groups = []
     mine: list[tuple[str, int]] = []
+    open_currencies: set[str] = set()
     for r in rows:
-        seats = _seats(db, r["id"])
+        seats = seats_by_group[str(r["id"])]
         my_seat = str(r["my_seat"])
         rows_by_currency = []
         for b in balances(books[str(r["id"])], seats, r["simplify_debts"]):
@@ -466,6 +487,8 @@ def list_groups(db: Session) -> dict[str, Any]:
             mine.append((b["currency"], net))
             # "Open": the user still pays or gets paid in this view, even if their net is 0.
             open_ = any(my_seat in (d["from_member_id"], d["to_member_id"]) for d in b["debts"])
+            if open_:
+                open_currencies.add(b["currency"])
             rows_by_currency.append({"currency": b["currency"], "net_minor": net, "open": open_})
         groups.append(
             {
@@ -480,7 +503,10 @@ def list_groups(db: Session) -> dict[str, Any]:
     totals = totals_by_currency(mine)
     return {
         "groups": groups,
-        "totals": [{"currency": c, "net_minor": v} for c, v in totals.items()],
+        # "open": some group still has the user paying or being paid in that currency.
+        "totals": [
+            {"currency": c, "net_minor": v, "open": c in open_currencies} for c, v in totals.items()
+        ],
     }
 
 
@@ -528,7 +554,7 @@ def delete_group(db: Session, group_id: UUID) -> dict[str, Any]:
 
 
 def leave_group(db: Session, group_id: UUID) -> dict[str, Any]:
-    _run(db, "select public.leave_group(:g)", {"g": group_id})
+    _run(db, "select public.leave_group(:g, :d)", {"g": group_id, "d": _today(db)})
     return {"status": "left"}
 
 
@@ -743,7 +769,12 @@ def update_member(
             raise SplitsError(409, "Only someone who has joined can be an owner.")
         # Through the database function: it takes the group lock, so two owners stepping each
         # other down at once can't leave the group with no owner.
-        _run(db, "select public.set_member_role(:m, :r)", {"m": member_id, "r": role})
+        _run(
+            db,
+            "select public.set_member_role(:m, :r)",
+            {"m": member_id, "r": role},
+            {404: "Only an owner can change who is an owner."},
+        )
     return {"status": "updated"}
 
 
@@ -769,8 +800,12 @@ def delete_guest(db: Session, group_id: UUID, member_id: UUID) -> dict[str, Any]
 
 def remove_member(db: Session, group_id: UUID, member_id: UUID) -> dict[str, Any]:
     _seat_in_group(db, group_id, member_id)
-    _run(db, "select public.remove_member(:m)", {"m": member_id},
-         {404: "Only an owner can remove people."})  # fmt: skip
+    _run(
+        db,
+        "select public.remove_member(:m, :d)",
+        {"m": member_id, "d": _today(db)},
+        {404: "Only an owner can remove people."},
+    )
     return {"status": "removed"}
 
 
@@ -1177,9 +1212,10 @@ def split_targets(db: Session) -> list[dict[str, Any]]:
             {"me": me},
         ).mappings()
     )
+    seats_by_group = _seats_for(db, [g["id"] for g in groups])
     out = []
     for g in groups:
-        seats = _seats(db, g["id"])
+        seats = seats_by_group[str(g["id"])]
         out.append(
             {
                 "id": str(g["id"]),

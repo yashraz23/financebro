@@ -521,3 +521,25 @@ independent oracle-test writer for the new money function); 31 findings, all tak
     link again always works.
   - The share-sheet e2e test was flaky before M4 (2 in 5 on main's layout): the worker's takeover
     can miss a page still loading. The test now reloads once, as a phone's next visit would be.
+- **Fixes from the M4 fix check** (a backend checker and a web checker re-ran every original
+  failure live: all 18 closed; a regression hunter read the fix commits; a verifier checked each
+  new item):
+  - The "Across your groups" total said "Settled up" while a group still had payments open; the
+    totals carry the `open` flag too.
+  - A lock-order deadlock between leaving or removal (group, then seat, then repeat) and posting a
+    repeat (repeat, then the seat rows its shares point at): seat locks are now `for no key
+    update` (they don't block foreign-key checks), and posting takes the group lock before the
+    repeat, the order `delete_group` uses.
+  - A stopped invite link came back to life if its maker was made owner again: links are now
+    revoked whenever their maker stops being an owner (leaving, removal, stepping down, account
+    deletion), so owners never see "invite link sent" for a dead link.
+  - Deleting an account didn't stop that person's repeats; a trigger on a seat losing its login now
+    does, for every path. Leaving and removal pass the caller's local date, and the history says
+    "Rent stopped because Bea left" (or "was removed") instead of blaming whoever clicked.
+  - The edit form offered someone who left as a new person to split with; only the payer list
+    keeps them. The cycle hint tells non-owners that an owner can turn on Simplify. Split Buddy
+    suggests nothing when only the user would be left. The join page shows a new link opened in
+    the same tab after "forget it", and an ended session gets "Sign in" rather than a "Try again"
+    that can't work. Losing a two-owner race says "Only an owner can change who is an owner".
+  - Group, seat and expense names are trimmed and can't be blank (spaces only were accepted
+    before M4 too). The group list loads seats in one query.

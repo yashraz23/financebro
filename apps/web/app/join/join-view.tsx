@@ -28,20 +28,27 @@ export function JoinView({ signedIn }: { signedIn: boolean }) {
   const stored = useSyncExternalStore(subscribe, currentToken, () => null);
   const [loaded, setLoaded] = useState<{ token: string; outcome: PreviewOutcome } | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [forgotten, setForgotten] = useState(false);
+  const [forgotten, setForgotten] = useState<string | null>(null); // the token the user dismissed
   const [pending, start] = useTransition();
   const [message, setMessage] = useState<string | null>(null);
   // The token stays on screen once read, even after the stash is cleared for a final answer.
-  const token = forgotten ? null : (stored ?? loaded?.token ?? null);
+  const seen = stored ?? loaded?.token ?? null;
+  const token = seen !== null && seen === forgotten ? null : seen;
 
-  // Keep the invite for after sign-in, and take the token out of the address bar and history.
+  // Keep the invite for after sign-in, and take the token out of the address bar and history:
+  // on load, and whenever another invite link opens in this tab.
   useEffect(() => {
-    const fromHash = window.location.hash.slice(1);
-    if (TOKEN_RE.test(fromHash)) {
-      stashInvite(fromHash);
-      window.history.replaceState(null, "", "/join");
-      window.dispatchEvent(new Event(EVENT));
-    }
+    const take = () => {
+      const fromHash = window.location.hash.slice(1);
+      if (TOKEN_RE.test(fromHash)) {
+        stashInvite(fromHash);
+        window.history.replaceState(null, "", "/join");
+        window.dispatchEvent(new Event(EVENT));
+      }
+    };
+    take();
+    window.addEventListener("hashchange", take);
+    return () => window.removeEventListener("hashchange", take);
   }, []);
 
   useEffect(() => {
@@ -66,9 +73,9 @@ export function JoinView({ signedIn }: { signedIn: boolean }) {
   if (token === null) {
     return (
       <section className="flex flex-col gap-3">
-        <h1 className="text-2xl font-bold">{forgotten ? "Invite forgotten" : "This invite link isn't complete"}</h1>
+        <h1 className="text-2xl font-bold">{forgotten !== null ? "Invite forgotten" : "This invite link isn't complete"}</h1>
         <p>
-          {forgotten
+          {forgotten !== null
             ? "This browser no longer holds that invite."
             : "Open the whole link you were sent, or ask the person who sent it for a new one."}
         </p>
@@ -83,7 +90,7 @@ export function JoinView({ signedIn }: { signedIn: boolean }) {
       className="self-start underline underline-offset-4"
       onClick={() => {
         clearInvite();
-        setForgotten(true);
+        setForgotten(token);
       }}
     >
       This invite isn&apos;t for me: forget it
@@ -111,6 +118,17 @@ export function JoinView({ signedIn }: { signedIn: boolean }) {
         <h1 className="text-2xl font-bold">This invite can&apos;t be used</h1>
         <p>{outcome.message}</p>
         <Link href="/splits" className="self-start underline underline-offset-4">Go to your groups</Link>
+      </section>
+    );
+  }
+  if (outcome.kind === "signin") {
+    return (
+      <section className="flex flex-col gap-3">
+        <h1 className="text-2xl font-bold">Sign in again to see your invite</h1>
+        <p>Your session ended. Your invite is kept in this browser.</p>
+        <Link href="/login?next=/join" className="self-start rounded-md bg-sign-yellow px-4 py-3 font-bold text-asphalt">
+          Sign in
+        </Link>
       </section>
     );
   }

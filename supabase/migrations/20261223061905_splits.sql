@@ -501,6 +501,26 @@ create trigger group_members_seat_rules
   before insert or update on public.group_members
   for each row execute function public.seat_rules();
 
+-- When a seat loses its login by any path (leaving and removal do this themselves first, with the
+-- caller's local date; account deletion doesn't), its repeats stop and its person's links stop.
+create function public.seat_lost_login() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if old.user_id is not null and new.user_id is null then
+    perform public.stop_repeats_for_seat(new.id, 'member_left', null);
+    perform public.revoke_links_by(new.group_id, old.user_id);
+  end if;
+  return null;
+end;
+$$;
+
+create trigger group_members_lost_login
+  after update of user_id on public.group_members
+  for each row execute function public.seat_lost_login();
+
 -- Deletes a group and everything in it, children first. A plain `delete from groups` can't:
 -- Postgres checks the cascade to seats before the cascade to shares and expenses that point at
 -- those seats, and refuses. Only delete_group and check_group_owners call this.
@@ -630,6 +650,7 @@ revoke execute on function public.soft_delete_is_final() from public, anon, auth
 revoke execute on function public.log_settlement() from public, anon, authenticated, service_role;
 revoke execute on function public.log_group() from public, anon, authenticated, service_role;
 revoke execute on function public.seat_rules() from public, anon, authenticated, service_role;
+revoke execute on function public.seat_lost_login() from public, anon, authenticated, service_role;
 revoke execute on function public.check_group_owners() from public, anon, authenticated, service_role;
 revoke execute on function public.purge_group(uuid) from public, anon, authenticated, service_role;
 revoke execute on function public.log_member() from public, anon, authenticated, service_role;
@@ -720,7 +741,7 @@ begin
     raise exception 'no such member' using errcode = 'SP404';
   end if;
   perform 1 from public.groups g where g.id = seat.group_id for no key update;
-  select * into seat from public.group_members m where m.id = p_member for update;
+  select * into seat from public.group_members m where m.id = p_member for no key update;
   if not found or not public.is_group_owner(seat.group_id) then
     raise exception 'no such member' using errcode = 'SP404';
   end if;
@@ -835,7 +856,7 @@ begin
   if not found then
     raise exception 'no such invite' using errcode = 'SP404';
   end if;
-  select * into seat from public.group_members m where m.id = inv.member_id for update;
+  select * into seat from public.group_members m where m.id = inv.member_id for no key update;
   select * into inv from public.group_invites i where i.id = inv.id for update;
   if public.is_group_member(inv.group_id) then
     raise exception 'already in this group' using errcode = 'SP409';
@@ -853,16 +874,21 @@ begin
 end;
 $$;
 
--- Stops every repeat a seat pays for or shares in (when its person leaves or is removed), with a
--- history row saying why. Dates from today on no longer post.
-create function public.stop_repeats_for_seat(p_seat uuid) returns void
+-- Stops every repeat a seat pays for or shares in when its person leaves, is removed or deletes
+-- their account, with a history row saying why. Dates from p_day on no longer post (p_day is the
+-- caller's local date from the API, kept within a day of UTC's).
+create function public.stop_repeats_for_seat(p_seat uuid, p_reason text, p_day date)
+returns void
 language plpgsql
 security definer
 set search_path = ''
 as $$
 declare
   r record;
+  seat_name text;
+  day date := least(greatest(coalesce(p_day, current_date), current_date - 1), current_date + 1);
 begin
+  select m.display_name into seat_name from public.group_members m where m.id = p_seat;
   for r in
     select x.id, x.group_id, x.description from public.recurring_expenses x
     where x.ended_at is null
@@ -872,20 +898,34 @@ begin
     order by x.id
     for no key update
   loop
-    update public.recurring_expenses set ended_at = now(), ended_on = current_date where id = r.id;
-    perform public.write_activity(r.group_id, public.my_seat(r.group_id), 'repeat_stopped',
-      jsonb_build_object('description', r.description, 'reason', 'member_left'),
-      p_recurring => r.id);
+    update public.recurring_expenses set ended_at = now(), ended_on = day where id = r.id;
+    perform public.write_activity(r.group_id, null, 'repeat_stopped',
+      jsonb_build_object('description', r.description, 'reason', p_reason,
+                         'member_id', p_seat, 'display_name', seat_name),
+      p_recurring => r.id, p_member => p_seat);
   end loop;
 end;
 $$;
 
-revoke execute on function public.stop_repeats_for_seat(uuid) from public, anon, authenticated, service_role;
+revoke execute on function public.stop_repeats_for_seat(uuid, text, date) from public, anon, authenticated, service_role;
+
+-- Stops every open link a person made in a group (when they stop being an owner there), so a
+-- link never comes back to life if they're made owner again later.
+create function public.revoke_links_by(gid uuid, maker uuid) returns void
+language sql
+security definer
+set search_path = ''
+as $$
+  update public.group_invites set revoked_at = now()
+  where group_id = gid and created_by = maker and used_at is null and revoked_at is null;
+$$;
+
+revoke execute on function public.revoke_links_by(uuid, uuid) from public, anon, authenticated, service_role;
 
 -- Leaving: the caller's seat becomes a guest again with the same name, so balances still add up.
 -- Links from the caller's own transactions to this group's expenses are cleared (they can't see
 -- those shares any more, so their spending counts those purchases in full; D-018).
-create function public.leave_group(gid uuid) returns void
+create function public.leave_group(gid uuid, p_today date default null) returns void
 language plpgsql
 security definer
 set search_path = ''
@@ -897,7 +937,7 @@ begin
   perform 1 from public.groups g where g.id = gid for no key update;
   select * into seat from public.group_members m
   where m.group_id = gid and m.user_id = uid
-  for update;
+  for no key update;
   if uid is null or not found then
     raise exception 'not in this group' using errcode = 'SP404';
   end if;
@@ -915,14 +955,16 @@ begin
   update public.transactions t set expense_id = null
   where t.user_id = uid
     and t.expense_id in (select e.id from public.expenses e where e.group_id = gid);
-  -- Repeats this seat is part of stop: nobody keeps being charged (or credited) after leaving.
-  perform public.stop_repeats_for_seat(seat.id);
+  -- Repeats this seat is part of stop (nobody keeps being charged or credited after leaving), and
+  -- links they made stop working.
+  perform public.stop_repeats_for_seat(seat.id, 'member_left', p_today);
+  perform public.revoke_links_by(gid, uid);
   update public.group_members set user_id = null where id = seat.id;
 end;
 $$;
 
 -- An owner turns another member's seat back into a guest.
-create function public.remove_member(p_member uuid) returns void
+create function public.remove_member(p_member uuid, p_today date default null) returns void
 language plpgsql
 security definer
 set search_path = ''
@@ -936,7 +978,7 @@ begin
     raise exception 'no such member' using errcode = 'SP404';
   end if;
   perform 1 from public.groups g where g.id = seat.group_id for no key update;
-  select * into seat from public.group_members m where m.id = p_member for update;
+  select * into seat from public.group_members m where m.id = p_member for no key update;
   if not found or not public.is_group_owner(seat.group_id) then
     raise exception 'no such member' using errcode = 'SP404';
   end if;
@@ -949,8 +991,8 @@ begin
   update public.transactions t set expense_id = null
   where t.user_id = seat.user_id
     and t.expense_id in (select e.id from public.expenses e where e.group_id = seat.group_id);
-  -- Repeats this seat is part of stop: nobody keeps being charged (or credited) after leaving.
-  perform public.stop_repeats_for_seat(seat.id);
+  perform public.stop_repeats_for_seat(seat.id, 'member_removed', p_today);
+  perform public.revoke_links_by(seat.group_id, seat.user_id);
   update public.group_members set user_id = null where id = seat.id;
 end;
 $$;
@@ -1033,8 +1075,14 @@ begin
   if (select auth.uid()) is null then
     raise exception 'not signed in' using errcode = 'SP403';
   end if;
-  select * into r from public.recurring_expenses x where x.id = p_recurring for no key update;
+  -- Group first, then the repeat: the order delete_group and every membership change take.
+  select * into r from public.recurring_expenses x where x.id = p_recurring;
   if not found or not public.is_group_member(r.group_id) then
+    raise exception 'no such repeat' using errcode = 'SP404';
+  end if;
+  perform 1 from public.groups g where g.id = r.group_id for key share;
+  select * into r from public.recurring_expenses x where x.id = p_recurring for no key update;
+  if not found then
     raise exception 'no such repeat' using errcode = 'SP404';
   end if;
   if p_on is null or p_on > current_date + 1
@@ -1134,7 +1182,7 @@ begin
     raise exception 'no such member' using errcode = 'SP404';
   end if;
   perform 1 from public.groups g where g.id = seat.group_id for no key update;
-  select * into seat from public.group_members m where m.id = p_member for update;
+  select * into seat from public.group_members m where m.id = p_member for no key update;
   if not found or not public.is_group_owner(seat.group_id) then
     raise exception 'no such member' using errcode = 'SP404';
   end if;
@@ -1152,6 +1200,9 @@ begin
     raise exception 'make someone else an owner first' using errcode = 'SP409';
   end if;
   update public.group_members set role = p_role where id = seat.id;
+  if p_role = 'member' then
+    perform public.revoke_links_by(seat.group_id, seat.user_id);
+  end if;
 end;
 $$;
 
@@ -1180,8 +1231,8 @@ revoke execute on function public.issue_invite(uuid, bytea) from public, anon, s
 revoke execute on function public.revoke_invite(uuid) from public, anon, service_role;
 revoke execute on function public.invite_preview(bytea) from public, anon, service_role;
 revoke execute on function public.claim_invite(bytea) from public, anon, service_role;
-revoke execute on function public.leave_group(uuid) from public, anon, service_role;
-revoke execute on function public.remove_member(uuid) from public, anon, service_role;
+revoke execute on function public.leave_group(uuid, date) from public, anon, service_role;
+revoke execute on function public.remove_member(uuid, date) from public, anon, service_role;
 revoke execute on function public.dispute_settlement(uuid) from public, anon, service_role;
 revoke execute on function public.withdraw_dispute(uuid) from public, anon, service_role;
 revoke execute on function public.post_recurring_expense(uuid, date) from public, anon, service_role;
@@ -1196,8 +1247,8 @@ grant execute on function public.issue_invite(uuid, bytea) to authenticated;
 grant execute on function public.revoke_invite(uuid) to authenticated;
 grant execute on function public.invite_preview(bytea) to authenticated;
 grant execute on function public.claim_invite(bytea) to authenticated;
-grant execute on function public.leave_group(uuid) to authenticated;
-grant execute on function public.remove_member(uuid) to authenticated;
+grant execute on function public.leave_group(uuid, date) to authenticated;
+grant execute on function public.remove_member(uuid, date) to authenticated;
 grant execute on function public.dispute_settlement(uuid) to authenticated;
 grant execute on function public.withdraw_dispute(uuid) to authenticated;
 grant execute on function public.post_recurring_expense(uuid, date) to authenticated;
