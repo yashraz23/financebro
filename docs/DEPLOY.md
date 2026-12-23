@@ -118,3 +118,26 @@ testers arrive, or keep them only on a separate demo project (the public demo co
   once everything from it is added or discarded. On Android, install the app and share a
   screenshot to it from the gallery.
 - Render logs show startup lines only, no request lines (SPEC §9).
+
+## 6. Two people on two phones (M4 done-when)
+
+The splits check needs the deployed app and a second person who can sign in. Until the email
+provider is set up (section 1, step 9), make their account by hand: **Authentication → Users →
+Add user**, tick **Auto Confirm User**, and give them a password (they can also sign in with the
+6-digit code once email works).
+
+- **SQL editor:** the splits functions rely on their owner bypassing row-level security (tables
+  force it, DECISIONS D-018). This must return no rows:
+
+  ```sql
+  select p.proname from pg_proc p join pg_roles r on r.oid = p.proowner
+  where p.pronamespace = 'public'::regnamespace and p.prosecdef
+    and not (r.rolbypassrls or r.rolsuper);
+  ```
+
+- Phone A: Splits → Start a group → add the other person by name → Invite them → send the link
+  (Share, or Copy and paste it into a message).
+- Phone B: open the link, sign in, tick "I'm 18 or older", join.
+- Phone A adds a real shared expense; both phones show the same "Everyone's balance". Phone B
+  records paying back (Settle up); both show "All settled up". Try "This payment didn't happen" on
+  the other phone: it stops counting on both until it's withdrawn.

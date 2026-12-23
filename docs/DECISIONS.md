@@ -420,3 +420,66 @@ was checked against live docs and attacked by a reviewer before building; these 
     "+" anywhere (after normalising) and a glued "CR" flag money out; the bare-number currency
     flag ignores dashes. Usage figures are clamped to the table's ceilings. A waiting shared
     screenshot redirects to the Inbox at most once.
+
+**D-018 · 2026-12-23 · §3, §6, §7.1, §7.2, §7.4, §12 M4**: Splits. A design draft went through a
+review workflow before any code (a security reviewer, a spec and platform reviewer, and an
+independent oracle-test writer for the new money function); 31 findings, all taken. Settled:
+- **Money core:** `money.simplify` gains `pairwise_debts` (who owes whom when Simplify is off: one
+  payment per pair per currency), `member_effect` and `totals_by_currency` (docs/money-core.md).
+  The oracle suite, written from the contract alone, found that ranking had to be stated per
+  currency. Splits use `money.splits` in seat order, so the leftover cent goes to the earlier
+  seat (SPEC §7.2). The web never splits: the expense form shows `POST /splits/preview`'s shares.
+- **Membership changes only through SECURITY DEFINER functions** that lock the group row first
+  (then seat, then invite): `create_group`, `add_guest`, `issue_invite`, `revoke_invite`,
+  `claim_invite`, `leave_group`, `remove_member`, `rename_my_seat`, `delete_group`. Inserting groups
+  or seats directly is revoked. A guest seat is always a plain member, and a deferred check keeps
+  a signed-in owner in every group with anyone signed in; when the last owner deletes their
+  account the next person becomes owner, and a group nobody can sign in to is deleted.
+- **Invites:** a link is for one guest seat, works once, lasts 7 days, and making a new one stops
+  the old. The token is 32 random bytes; the API hashes it and only the hash reaches the
+  database. The link is `/join#token`: the fragment never reaches a server log or a Referer, the
+  page moves it into this browser's storage for 30 minutes and out of the address bar, and sign-in
+  returns there through a `next=` allowlist (`/join`, `/splits`, `/splits/<uuid>`; a "starts with
+  /" check would let `/\evil.example` through). Signing out clears it. The preview shows the group,
+  the seat and who sent it; nothing with money. No open "anyone can join" links in M4.
+- **History:** `group_activity` is append-only and written only by SECURITY DEFINER triggers. One
+  deferred constraint trigger on expenses and shares checks at commit that the shares add up
+  exactly to the total (with the total's sign) and writes a full snapshot when it differs from the
+  last one; "before" is the previous snapshot. No flag or setting can skip it. History rows hold
+  member ids, never user ids, and have no foreign keys, so they never block deleting a guest seat.
+- **Deletes are soft and final** for expenses and settlements (no hard delete grant; a delete is
+  stamped now and can't be undone). Column grants replace the broad table grants (a table-level
+  grant covers every column, so they're revoked first). An expense's currency is fixed once added.
+- **Who can change what:** whoever added an expense, or an owner, can edit or delete it (creator-
+  only would freeze expenses forever once the creator leaves). Payments are recorded by one of the
+  two people in them, or by an owner between two guests. Disputes go through functions: only the
+  other person disputes, only the disputer withdraws, and **a disputed payment doesn't count**
+  until it's withdrawn or deleted; both phones say so in words.
+- **Repeating shared bills** store their split, worked out once by the money core, so posting a
+  date copies numbers. The API works out due dates with `money.schedule` and posts them when a
+  member opens the group, each in its own savepoint (a refused date never breaks the page); the
+  database checks each date is one of the repeat's (`is_repeat_date`, a check, not a second
+  schedule) and posts it once. Night Watch (M5) will call the same code. Repeats are group records
+  only; they don't create bills on anyone's Runway.
+- **Leaving** turns the seat back into a guest (same name, same history, marked "left") and clears
+  links from the leaver's own purchases to that group, so those count in full for them.
+- **Personal side:** "Also add it to your spending" (payer only) and an Inbox split create the
+  user's purchase linked to the expense, so only their share counts (SPEC §7.4). The Runway counts
+  the share only for a live expense in the purchase's own currency with the matching sign; a
+  person links an expense at most once (a refund is its own expense, D-014). Editing the total
+  moves the editor's linked purchase too; deleting the expense leaves it counting in full. A
+  settlement is not added to anyone's account (cut from M4: correct the balance, or add it from a
+  screenshot).
+- **Split Buddy is a lookup, not a model** (SPEC §3 lists it as an agent): when the same merchant
+  was split in exactly one of the user's groups in the last 120 days, the Inbox card suggests that
+  group and people, and says why. Two groups or none means no suggestion (rule 8). Splitting is
+  for finished purchases only, not holds or bill payments. With no groups, Split starts one.
+- Found while building: deleting a group with shares failed (Postgres checks the cascade to seats
+  before the cascade to shares), a bug since M0; `delete_group` removes children first. The app
+  layout read the path outside Suspense, which a dynamic route can't prerender. After an emailed
+  confirmation link the app does a full page load (`/auth/continue`), as the old redirect did.
+- **"Two people on two phones"** is checked locally by two browser contexts at 390px (separate
+  cookies and storage): invite, join, a $60.00 dinner, both phones show the same balance, settle
+  up, dispute, edit and history. The real two-phone check needs the deployed app, and a second
+  person needs a real email provider to confirm their account (or a pre-confirmed account; see
+  docs/DEPLOY.md).
