@@ -399,3 +399,24 @@ was checked against live docs and attacked by a reviewer before building; these 
   - The scorer counts any proposal on a declined-or-request screen that matches nothing expected
     (any amount, or none) as money moving, and a lost real transaction on an injection screen as
     the instruction followed.
+- PR #5 was merged before the review fixes landed, so they follow in a new PR. The changes to
+  the already-merged inbox migration moved into `20261223002150_inbox_hardening.sql` (column
+  grants, usage ceilings, trigger columns, the 5-minute sweep), and the merged file is unchanged.
+- **Fixes from the M3 fix check** (a money/pipeline reviewer, a fix checker and an independent
+  `money.parse` oracle: 350 tests written from the contract alone, all passing):
+  - `money.parse` refuses characters that only become digits by normalising (`$12⁹⁹` had read as
+    $1,299.00) and a first group starting with 0 (`0,123`).
+  - Only the New Year slip ("Dec 28" given this year's number in early January) is moved back a
+    year; any other future date stays blank and is flagged.
+  - Changing a card's account to another currency empties the amount, so a reading is never
+    saved as the same number in a different currency.
+  - The Inbox looks back a week before the earliest reading, so a 4-7 day old hold is offered;
+    a settled hold also counts at the date of the screenshot that settled it, so a later copy of
+    the final charge is flagged.
+  - A bill is pre-ticked only when its name and amount both fit (or it has no set amount), bills
+    already paid for their current date aren't offered, and the card pays the due date it showed
+    (a 409 if that date was paid meanwhile).
+  - Every Unicode dash, the middle dot and the underscore count as separators when redacting;
+    "+" anywhere (after normalising) and a glued "CR" flag money out; the bare-number currency
+    flag ignores dashes. Usage figures are clamped to the table's ceilings. A waiting shared
+    screenshot redirects to the Inbox at most once.

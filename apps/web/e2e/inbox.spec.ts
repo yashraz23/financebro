@@ -143,6 +143,23 @@ test("a euro receipt on a dollar account asks for the dollar amount", async ({ p
   expect(added.amount_minor).toBe(-2531);
 });
 
+test("switching to an account in another currency empties the amount", async ({ page, request }) => {
+  const me = await freshPerson(request);
+  await request.post(`${API}/accounts`, {
+    headers: { Authorization: `Bearer ${me.token}` },
+    data: { name: "Euro card", type: "credit_card", currency: "EUR" },
+  });
+  await signInAs(page, me);
+  await upload(page, "p01-detail.png");
+  const card = page.getByRole("form").filter({ hasText: "Corner Cafe" });
+  await expect(card.getByLabel("Amount (USD)")).toHaveValue("23.40");
+  await card.getByLabel("Account").selectOption({ label: "Euro card (EUR)" });
+  await expect(card.getByLabel("Amount (EUR)")).toHaveValue(""); // never $23.40 relabelled as €23.40
+  await card.getByLabel("Amount (EUR)").fill("21.50");
+  await card.getByRole("button", { name: "Add €21.50 to spending" }).click();
+  await expect(justDone(page)).toContainText("Added €21.50 at Corner Cafe.", { timeout: 15_000 });
+});
+
 test("pasting a screenshot reads it", async ({ page, request }) => {
   const me = await freshPerson(request);
   await signInAs(page, me);

@@ -72,6 +72,13 @@ GOLDENS: list[tuple[str | None, str | None, ParsedAmount | None]] = [
     ("   ", "USD", None),
     (None, "USD", None),
     ("$" + "1" * 70, "USD", None),
+    ("$12\u2079\u2079", "USD", None),  # superscript cents
+    ("$12\u00b9", "USD", None),  # a footnote mark
+    ("\u2474", "USD", None),  # parenthesised digit
+    ("\u00bd", "USD", None),  # a fraction
+    ("0,123", "USD", None),
+    ("0.500", "JPY", None),
+    ("0,50 €", None, amt(50, "EUR")),
 ]
 
 

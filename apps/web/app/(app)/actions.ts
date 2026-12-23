@@ -107,6 +107,7 @@ export type ConfirmInput = {
   occurred_on?: string;
   replace_hold_id?: string;
   pays_bill_id?: string;
+  pays_bill_due_on?: string;
 };
 
 export async function confirmProposal(

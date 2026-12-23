@@ -27,8 +27,14 @@ export function ServiceWorker() {
       if (!(await caches.has(CACHE))) return;
       const stashed = await (await caches.open(CACHE)).match(KEY);
       const at = Number(stashed?.headers.get("X-Stashed-At") ?? "0");
-      if (!stashed || Date.now() - at > MAX_AGE_MS) await caches.delete(CACHE);
-      else router.push("/inbox?share=1");
+      if (!stashed || Date.now() - at > MAX_AGE_MS) {
+        await caches.delete(CACHE);
+        return;
+      }
+      // Once per shared image: if the Inbox can't load, the rest of the app must stay usable.
+      if (sessionStorage.getItem("share-offered") === String(at)) return;
+      sessionStorage.setItem("share-offered", String(at));
+      router.push("/inbox?share=1");
     })();
   }, [pathname, router]);
 

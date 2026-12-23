@@ -53,9 +53,17 @@ export function ProposalCard({
   const account = accounts.find((a) => a.id === accountId);
   const sameCurrency = !p.currency || account?.currency === p.currency;
   const [kind, setKind] = useState<ProposalKind>(p.kind);
-  const [amountText, setAmountText] = useState(
-    p.amount_minor !== null && p.currency && sameCurrency ? minorToInput(p.amount_minor, p.currency) : "",
-  );
+  // The amount read from the screen only fills the box while the account is in that currency.
+  // Switching to an account in another currency empties it: the user types what that account
+  // paid, never the same number in a different currency.
+  const prefill = (currency: string | undefined) =>
+    p.amount_minor !== null && p.currency && currency === p.currency ? minorToInput(p.amount_minor, p.currency) : "";
+  const [amountText, setAmountText] = useState(() => prefill(account?.currency ?? p.currency ?? undefined));
+  const chooseAccount = (id: string) => {
+    const next = accounts.find((a) => a.id === id);
+    if (next && next.currency !== account?.currency) setAmountText(prefill(next.currency));
+    setAccountId(id);
+  };
   const [merchant, setMerchant] = useState(p.merchant ?? "");
   const [date, setDate] = useState(p.occurred_on ?? p.suggested_date);
   const [replaceHold, setReplaceHold] = useState(Boolean(p.replaces_hold));
@@ -89,7 +97,10 @@ export function ProposalCard({
     const input: ConfirmInput = { account_id: accountId, kind, amount_minor: amount, occurred_on: date };
     if (merchant.trim() !== (p.merchant ?? "")) input.merchant = merchant.trim();
     if (replaceHold && p.replaces_hold && kind === "purchase") input.replace_hold_id = p.replaces_hold.id;
-    else if (paysBill && p.pays_bill && (kind === "purchase" || kind === "transfer_out")) input.pays_bill_id = p.pays_bill.id;
+    else if (paysBill && p.pays_bill && (kind === "purchase" || kind === "transfer_out")) {
+      input.pays_bill_id = p.pays_bill.id;
+      input.pays_bill_due_on = p.pays_bill.due_on; // the date shown, not whatever is due by now
+    }
     start(async () => {
       const result = await runAction(() => confirmProposal(p.id, input));
       if (result.ok) {
@@ -192,7 +203,7 @@ export function ProposalCard({
           <span className="font-bold">Account</span>
           <select
             value={accountId}
-            onChange={(e) => setAccountId(e.target.value)}
+            onChange={(e) => chooseAccount(e.target.value)}
             required
             disabled={replaceHold && holdAccount !== null && kind === "purchase"}
             className={field}
@@ -214,7 +225,7 @@ export function ProposalCard({
             onChange={(e) => {
               setReplaceHold(e.target.checked);
               // A hold is settled on the account it's on.
-              if (e.target.checked && holdAccount) setAccountId(holdAccount);
+              if (e.target.checked && holdAccount) chooseAccount(holdAccount);
               if (e.target.checked) setPaysBill(false);
             }}
             className="mt-1 size-5"

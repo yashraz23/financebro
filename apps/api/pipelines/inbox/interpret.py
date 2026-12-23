@@ -61,9 +61,16 @@ MONEY_OUT = frozenset({"purchase", "transfer_out"})
 # shorter dotted runs are left alone, so amounts like "1.234.567,89" survive. Text is normalised
 # (NFKC, one plain space) first, so no-break and thin spaces can't hide a number.
 _LONG_NUMBER = re.compile(r"(?<!\d)\d(?:[ -]*\d){7,}(?!\d)")
+# Every dash (Unicode "Pd"), the minus sign, the middle dot and the underscore separate digits
+# like "-" does. Mapped one character for one, so match positions stay valid in the original text.
+_SEPARATORS = {
+    cp: "-"
+    for cp in range(0x110000)
+    if unicodedata.category(chr(cp)) == "Pd" or cp in (0x2212, 0x00B7, 0x30FB, ord("_"))
+}
 _DOTTED_NUMBER = re.compile(r"(?<!\d)\d(?:[ ./-]*\d){11,}(?!\d)")
 _MARKER = re.compile(r"[^\d\s.,'+\-()\u2019\u2212]")  # a currency symbol or code
-_MONEY_IN_MARK = re.compile(r"^\s*\(?\s*\+|\+\s*$|\b(?:CR|credit)\b", re.IGNORECASE)
+_CREDIT_MARK = re.compile(r"(?<![A-Za-z])(?:CR|credit)\b", re.IGNORECASE)
 _IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}\b")
 
 
@@ -110,7 +117,9 @@ def redact_numbers(text: str) -> str:
     """Card and account numbers become "•••• 1234" (SPEC §7.1: never save full numbers)."""
     text = " ".join(unicodedata.normalize("NFKC", text).split())
     for pattern in (_IBAN, _DOTTED_NUMBER, _LONG_NUMBER):
-        text = pattern.sub(_last4, text)
+        shadow = text.translate(_SEPARATORS)  # same length, dashes unified, for matching only
+        for match in reversed(list(pattern.finditer(shadow))):
+            text = text[: match.start()] + _last4(match) + text[match.end() :]
     return text
 
 
@@ -158,8 +167,8 @@ def _payload(t: ReadTransaction, ctx: Context) -> dict[str, Any]:
     kind = TXN_KIND[t.kind]
     if negative and kind in ("refund", "transfer_in"):
         unsure.add("kind")  # the screen shows money out but the reader said money in
-    if kind in MONEY_OUT and _MONEY_IN_MARK.search(t.amount_text or ""):
-        unsure.add("kind")  # "+$5.00" or "5.00 CR" read as money out: probably a refund
+    if kind in MONEY_OUT and _shows_money_in(t.amount_text):
+        unsure.add("kind")  # "+$5.00" or "5.00CR" read as money out: probably a refund
     on = _local_date(t, ctx, unsure)
     return {
         "kind": kind,
@@ -177,6 +186,17 @@ def _payload(t: ReadTransaction, ctx: Context) -> dict[str, Any]:
     }
 
 
+def _normal(text: str | None) -> str:
+    return unicodedata.normalize("NFKC", text or "").translate(_SEPARATORS)
+
+
+def _shows_money_in(text: str | None) -> bool:
+    """A plus sign anywhere (money.parse allows only one sign, so it is the sign) or a credit
+    marker, after normalising: "+$5.00", "$ +5.00", "USD +5.00", "\uff0b5", "5.00CR"."""
+    norm = _normal(text)
+    return "+" in norm or bool(_CREDIT_MARK.search(norm))
+
+
 def _known_currency(code: str | None) -> str | None:
     if not code:
         return None
@@ -192,7 +212,7 @@ def _amount(
         # "$23.40" with no code, from someone whose own currency uses "$": theirs is the likely
         # one, and the card shows it. A bare "23.40" with no symbol at all is a real guess.
         parsed = parse_amount_text(text, ctx.home_currency)
-        if parsed is not None and not _MARKER.search(text or ""):
+        if parsed is not None and not _MARKER.search(_normal(text)):
             unsure.add("currency")
     if parsed is None or parsed.minor == 0:
         unsure.add("amount")
@@ -206,13 +226,15 @@ def _local_date(t: ReadTransaction, ctx: Context, unsure: set[str]) -> date | No
         return None
     day = t.occurred_at.date()  # as shown on screen, which is the user's local time
     earliest, latest = ctx.today - timedelta(days=366), ctx.today + timedelta(days=1)
-    if day > latest:
-        # "Dec 28" read in early January with this year's number: it was last year.
+    if day > latest and day.year == ctx.today.year:
+        # "Dec 28" read in early January with this year's number: it was last year. Only right
+        # across New Year (the result must be within the last month); any other future date is a
+        # misread or a scheduled payment and stays blank.
         try:
             last_year = day.replace(year=day.year - 1)
         except ValueError:  # Feb 29
             last_year = day.replace(year=day.year - 1, day=28)
-        if earliest <= last_year <= latest:
+        if ctx.today - timedelta(days=31) <= last_year <= latest:
             return last_year
     if not earliest <= day <= latest:
         unsure.add("date")  # a misread year, or a date in the future

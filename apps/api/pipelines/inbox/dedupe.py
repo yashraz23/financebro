@@ -112,6 +112,9 @@ def find_hold(
     return max(holds, key=lambda s: (s.amount_minor == amount_minor, s.on, s.ref))
 
 
+LOOKBACK_DAYS = max(DUPLICATE_WINDOW_DAYS, HOLD_WINDOW_DAYS) + 1  # +1 for time zones
+
+
 @dataclass(frozen=True)
 class Flags:
     duplicates: list[Seen]
@@ -131,11 +134,10 @@ def flags_for(
     """Duplicate and hold flags for one pending proposal (amount signed, money out negative)."""
     others = [s for s in seen if s.ref != ref and (upload_id is None or s.upload_id != upload_id)]
     hold = None if pending else find_hold(amount_minor, currency, merchant, on, others)
-    duplicates = [
-        s
-        for s in find_duplicates(amount_minor, currency, merchant, on, others)
-        if hold is None or s.ref != hold.ref  # the hold it replaces is not also a duplicate
-    ]
+    duplicates: list[Seen] = []
+    for s in find_duplicates(amount_minor, currency, merchant, on, others):
+        if (hold is None or s.ref != hold.ref) and all(s.ref != d.ref for d in duplicates):
+            duplicates.append(s)  # the hold it replaces is not a duplicate; each record once
     return Flags(duplicates=duplicates, hold=hold)
 
 
@@ -153,7 +155,8 @@ def find_bill(
 ) -> tuple[DueBill, bool] | None:
     """The bill a payment screenshot most likely pays, and whether to pre-tick "This pays your
     ... bill": a bill in the same currency due within 10 days of the payment, matched by a
-    similar name (pre-ticked) or else by the exact amount (offered, not ticked). Recording the
+    similar name (pre-ticked when the amount matches too, or the bill has no set amount) or
+    else by the exact amount (offered, not ticked). Recording the
     payment against the bill keeps it from being counted twice (SPEC §6, D-016)."""
     near = [
         b for b in bills if b.currency == currency and abs((on - b.due_on).days) <= BILL_WINDOW_DAYS
@@ -161,7 +164,8 @@ def find_bill(
     named = [b for b in near if similar_merchant(merchant, b.name)]
     if named:
         best = min(named, key=lambda b: (b.amount_minor != amount_minor, abs((on - b.due_on).days)))
-        return best, True
+        # Pre-ticked only when the amount fits too: an Uber Eats order is not the Uber One bill.
+        return best, best.amount_minor in (None, amount_minor)
     same = [b for b in near if b.amount_minor == amount_minor]
     if same:
         return min(same, key=lambda b: abs((on - b.due_on).days)), False

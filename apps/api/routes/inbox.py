@@ -8,6 +8,7 @@ is spooled to a temporary file on disk.
 import threading
 import time
 from collections import defaultdict, deque
+from datetime import date
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -130,7 +131,8 @@ class Confirm(BaseModel):
     category: Category | None = None
     occurred_on: SpentDate | None = None
     replace_hold_id: UUID | None = None
-    pays_bill_id: UUID | None = None  # this payment is that bill's current due date
+    pays_bill_id: UUID | None = None  # this payment pays that bill...
+    pays_bill_due_on: date | None = None  # ...for the due date the card showed
 
 
 @router.post("/proposals/{proposal_id}/confirm")
@@ -144,6 +146,7 @@ def confirm(proposal_id: UUID, body: Confirm, db: UserDb) -> dict[str, Any]:
         occurred_on=body.occurred_on,
         replace_hold_id=body.replace_hold_id,
         pays_bill_id=body.pays_bill_id,
+        pays_bill_due_on=body.pays_bill_due_on,
         # Sent but empty means the user cleared it: store nothing, not the reader's text.
         merchant_set="merchant" in body.model_fields_set,
     )

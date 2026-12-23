@@ -57,6 +57,19 @@ SYMBOLS: dict[str, tuple[str, ...]] = {
     "kr": ("SEK", "NOK", "DKK", "ISK"),
 }
 _MARKERS = sorted(SYMBOLS, key=len, reverse=True)
+
+
+def _digit_lookalike(ch: str) -> bool:
+    """A character that only becomes a digit by normalising: superscripts, subscripts, circled or
+    parenthesised digits, fractions. Full-width digits are fine."""
+    if ch.isascii():
+        return False
+    folded = unicodedata.normalize("NFKC", ch)
+    return any(c.isdigit() for c in folded) and not unicodedata.decomposition(ch).startswith(
+        "<wide>"
+    )
+
+
 _DASHES = dict.fromkeys(map(ord, "\u2212\u2012\u2013\u2014\ufe63\uff0d"), "-")
 _GROUP_ONLY = re.compile(r"[ '\u2019\u2009\u202f]")  # spaces and apostrophes only group digits
 _NUMBER = re.compile(r"[0-9][0-9.,' \u2019\u2009\u202f]*[0-9]|[0-9]")
@@ -76,6 +89,8 @@ def parse_amount_text(text: str | None, currency_hint: str | None = None) -> Par
     hint = currency_hint.upper() if currency_hint else None
     if hint is not None and hint not in MINOR_UNIT_EXPONENTS:
         return None
+    if any(_digit_lookalike(ch) for ch in text):
+        return None  # "$12⁹⁹" would normalise to "$1299": refuse rather than misread
     s = unicodedata.normalize("NFKC", text).translate(_DASHES).strip()
     if not s or len(s) > MAX_TEXT:
         return None
@@ -218,6 +233,8 @@ def _grouped_int(s: str) -> int | None:
         return None
     if len(parts) > 1:
         head, *rest = parts
+        if head.startswith("0"):
+            return None  # nobody groups 123 as "0,123"; it is a misread decimal
         western = 1 <= len(head) <= 3 and all(len(p) == 3 for p in rest)
         indian = (
             1 <= len(head) <= 2

@@ -729,3 +729,176 @@ def test_discarding_while_reading_stays_discarded(
     send(client, person, png(78))
     upload = only_upload(client, person)
     assert (upload["status"], upload["proposals"]) == ("done", [])
+
+
+# ---- Fixes from the M3 fix check ------------------------------------------------------------
+
+
+def _admin_hold(p: Person, minor: int, merchant: str, days_ago: int) -> str:
+    with get_admin_engine().begin() as conn:
+        found = conn.execute(
+            text(
+                "insert into public.transactions (user_id, account_id, amount_minor, currency,"
+                " kind, merchant, occurred_at, source, status)"
+                " values (:u, :a, :m, 'USD', 'purchase', :mer, :at, 'screenshot', 'pending')"
+                " returning id"
+            ),
+            {
+                "u": p.id,
+                "a": p.usd,
+                "m": minor,
+                "mer": merchant,
+                "at": datetime.now(UTC) - timedelta(days=days_ago),
+            },
+        ).scalar_one()
+    return str(found)
+
+
+def test_a_hold_from_six_days_ago_is_offered(
+    client: TestClient, person: Person, use_reader: Any
+) -> None:
+    hold = _admin_hold(person, -20000, "Harborview Hotel", 6)
+    use_reader(
+        StubReader(
+            {
+                "is_financial": True,
+                "transactions": [txn("purchase", "$180.00", merchant="Harborview Hotel")],
+            }
+        )
+    )
+    send(client, person, png(80))
+    (p,) = only_upload(client, person)["proposals"]
+    assert p["replaces_hold"]["id"] == hold
+
+
+def test_a_settled_hold_still_flags_a_later_copy_of_the_final_charge(
+    client: TestClient, person: Person, use_reader: Any
+) -> None:
+    hold = _admin_hold(person, -20000, "Harborview Hotel", 5)
+    final = {
+        "is_financial": True,
+        "transactions": [txn("purchase", "$180.00", merchant="Harborview Hotel")],
+    }
+    use_reader(StubReader(final, final))
+    send(client, person, png(81))
+    (p,) = only_upload(client, person)["proposals"]
+    settled = client.post(
+        f"/proposals/{p['id']}/confirm",
+        headers=person.auth,
+        json={"account_id": person.usd, "replace_hold_id": hold},
+    )
+    assert settled.status_code == 200
+    send(client, person, png(82))  # the bank statement shows the same $180 charge
+    again = next(u for u in inbox(client, person)["uploads"] if u["proposals"])["proposals"][0]
+    assert [d["id"] for d in again["duplicates"]] == [hold]
+
+
+def test_a_name_match_with_another_amount_is_offered_but_not_ticked(
+    client: TestClient, person: Person, use_reader: Any
+) -> None:
+    client.post(
+        "/bills",
+        headers=person.auth,
+        json={
+            "name": "Uber One",
+            "amount_minor": 999,
+            "due_on": (TODAY + timedelta(days=3)).isoformat(),
+            "repeat": "monthly",
+            "type": "subscription",
+        },
+    )
+    use_reader(
+        StubReader(
+            {
+                "is_financial": True,
+                "transactions": [txn("purchase", "$23.10", merchant="Uber Eats")],
+            }
+        )
+    )
+    send(client, person, png(83))
+    (p,) = only_upload(client, person)["proposals"]
+    assert p["pays_bill"]["name"] == "Uber One" and p["pays_bill"]["preselect"] is False
+
+
+def test_a_paid_one_time_bill_is_not_offered_again(
+    client: TestClient, person: Person, use_reader: Any
+) -> None:
+    due = (TODAY + timedelta(days=2)).isoformat()
+    bill = client.post(
+        "/bills",
+        headers=person.auth,
+        json={
+            "name": "Dentist",
+            "amount_minor": 12000,
+            "due_on": due,
+            "repeat": "once",
+            "type": "medical",
+        },
+    ).json()["id"]
+    client.post(
+        f"/bills/{bill}/paid", headers=person.auth, json={"due_on": due, "record_payment": False}
+    )
+    use_reader(
+        StubReader(
+            {"is_financial": True, "transactions": [txn("purchase", "$120.00", merchant="Dentist")]}
+        )
+    )
+    send(client, person, png(84))
+    (p,) = only_upload(client, person)["proposals"]
+    assert p["pays_bill"] is None
+
+
+def test_a_stale_card_cannot_pay_the_next_due_date(
+    client: TestClient, person: Person, use_reader: Any
+) -> None:
+    due = (TODAY + timedelta(days=2)).isoformat()
+    bill = client.post(
+        "/bills",
+        headers=person.auth,
+        json={
+            "name": "Rent",
+            "amount_minor": 90000,
+            "due_on": due,
+            "repeat": "monthly",
+            "type": "housing",
+        },
+    ).json()["id"]
+    use_reader(
+        StubReader(
+            {
+                "is_financial": True,
+                "transactions": [txn("transfer_out", "-$900.00", merchant="Rent")],
+            }
+        )
+    )
+    send(client, person, png(85))
+    (p,) = only_upload(client, person)["proposals"]
+    assert p["pays_bill"]["due_on"] == due
+    client.post(f"/bills/{bill}/paid", headers=person.auth, json={"due_on": due})  # another tab
+    r = client.post(
+        f"/proposals/{p['id']}/confirm",
+        headers=person.auth,
+        json={"account_id": person.usd, "pays_bill_id": bill, "pays_bill_due_on": due},
+    )
+    assert r.status_code == 409
+    assert [t["amount_minor"] for t in transactions(client, person)] == [-90000]  # still once
+
+
+def test_an_outsized_reported_cost_is_recorded_at_the_ceiling(
+    client: TestClient, person: Person, use_reader: Any
+) -> None:
+    class Pricey(StubReader):
+        def read(self, jpeg: bytes, width: int, height: int, today: date) -> ReadOutcome:
+            out = super().read(jpeg, width, height, today)
+            return ReadOutcome(
+                out.result, Usage(self.model, "x", 20_000_000, 1, 1_500_000), None, self.model
+            )
+
+    use_reader(Pricey({"is_financial": True, "transactions": [txn("purchase", "$1.00")]}))
+    assert send(client, person, png(86)).status_code == 201
+    with get_admin_engine().connect() as conn:
+        row = conn.execute(
+            text("select input_tokens, cost_micro_usd from public.llm_usage where user_id = :u"),
+            {"u": person.id},
+        ).one()
+    assert tuple(row) == (10_000_000, 1_000_000)

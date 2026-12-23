@@ -3,9 +3,10 @@
 //
 // A shared screenshot arrives as a POST to /share-target. The worker keeps it in Cache Storage on
 // this device for at most 10 minutes and opens /inbox?share=1, where the user sees it and taps
-// "Read this screenshot" (nothing is read without that tap: any website can post to this URL).
-// A post from another website's page is refused outright. Signing out deletes the stash, and so
-// does any page load once it is older than 10 minutes.
+// "Read this screenshot". Any website can post to this URL, so that tap is the real safeguard;
+// a post that carries another site's referrer is also refused (a site can hide its referrer, so
+// this alone isn't enough). Signing out deletes the stash, and so does any page load once it is
+// older than 10 minutes.
 const CACHE = "share-target";
 const KEY = "/shared-image";
 const MAX_BYTES = 10 * 1024 * 1024;

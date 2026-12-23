@@ -26,7 +26,7 @@ from core.config import get_settings
 from core.db import user_session
 from core.llm import Usage
 from money.parse import parse_amount_text
-from pipelines.inbox.dedupe import DueBill, Seen, find_bill, flags_for
+from pipelines.inbox.dedupe import LOOKBACK_DAYS, DueBill, Seen, find_bill, flags_for
 from pipelines.inbox.image import CleanImage
 from pipelines.inbox.interpret import (
     MONEY_OUT,
@@ -193,9 +193,11 @@ def _record_usage(db: Session, usage: Usage, upload_id: str, ok: bool) -> None:
         {
             "m": usage.model,
             "p": usage.provider,
-            "i": usage.input_tokens,
-            "o": usage.output_tokens,
-            "c": usage.cost_micro_usd,
+            # Clamped to the table's ceilings, so an outsized figure is recorded at the ceiling
+            # instead of failing the insert and making the read free.
+            "i": min(usage.input_tokens, 10_000_000),
+            "o": min(usage.output_tokens, 10_000_000),
+            "c": min(usage.cost_micro_usd, 1_000_000),
             "ok": ok,
             "u": upload_id,
         },
@@ -328,8 +330,9 @@ def inbox(db: Session) -> dict[str, Any]:
         .mappings()
         .all()
     )
-    # Compare with every transaction from 3 days before the earliest reading onwards, however
-    # old: a statement from last month must still find the purchase typed in last month.
+    # Compare with every transaction from a week before the earliest reading onwards, however
+    # old: a statement from last month must still find the purchase typed in last month, and a
+    # final charge must find a hold from up to 7 days before it.
     days = [_payload_day(p["payload"], p["created_at"], tz) for p in proposals]
     txns = (
         db.execute(
@@ -338,7 +341,7 @@ def inbox(db: Session) -> dict[str, Any]:
                 " original_amount_minor, original_currency from public.transactions"
                 " where occurred_at >= :start"
             ),
-            {"start": datetime.combine(min(days) - timedelta(days=3), time(0), UTC)},
+            {"start": datetime.combine(min(days) - timedelta(days=LOOKBACK_DAYS), time(0), UTC)},
         )
         .mappings()
         .all()
@@ -371,6 +374,30 @@ def inbox(db: Session) -> dict[str, Any]:
                     currency=t["original_currency"],
                 )
             )
+    # A settled hold keeps the hold's date, so the screenshot that settled it also stands for that
+    # transaction at the date it showed: a later copy of the final charge is still flagged.
+    if days:
+        for a in db.execute(
+            text(
+                "select t.id, t.amount_minor, t.currency, t.merchant, p.payload ->> 'occurred_on'"
+                " as shown_on, p.created_at from public.proposals p"
+                " join public.transactions t on t.id = (p.payload ->> 'transaction_id')::uuid"
+                " where p.status = 'applied' and p.source_lane = 'inbox'"
+                " and p.applied_at >= :start"
+            ),
+            {"start": datetime.combine(min(days) - timedelta(days=LOOKBACK_DAYS), time(0), UTC)},
+        ).mappings():
+            shown = date.fromisoformat(a["shown_on"]) if a["shown_on"] else None
+            seen.append(
+                Seen(
+                    ref=str(a["id"]),
+                    source="transaction",
+                    amount_minor=a["amount_minor"],
+                    currency=a["currency"],
+                    merchant=a["merchant"],
+                    on=shown or _local_day(a["created_at"], tz),
+                )
+            )
     for p in proposals:
         pay = p["payload"]
         if pay.get("amount_minor") and pay.get("currency"):
@@ -389,8 +416,12 @@ def inbox(db: Session) -> dict[str, Any]:
         DueBill(str(b.id), b.name, b.amount_minor, b.currency, b.next_due_on)
         for b in db.execute(
             text(
-                "select id, name, amount_minor, currency, next_due_on from public.bills"
-                " where archived_at is null"
+                # Not a due date that is already paid or skipped (a paid one-time bill stays on
+                # its date): offering it would mark the next one paid by mistake.
+                "select b.id, b.name, b.amount_minor, b.currency, b.next_due_on"
+                " from public.bills b where b.archived_at is null and not exists ("
+                "  select 1 from public.bill_occurrences o where o.bill_id = b.id"
+                "  and o.due_on = b.next_due_on and o.status in ('paid', 'skipped'))"
             )
         )
     ]
@@ -521,6 +552,7 @@ class Edits:
     occurred_on: date | None
     replace_hold_id: UUID | None
     pays_bill_id: UUID | None = None
+    pays_bill_due_on: date | None = None  # the due date the card showed
     merchant_set: bool = False  # the user sent a merchant, even an empty one (cleared it)
 
 
@@ -668,7 +700,7 @@ def confirm(db: Session, proposal_id: UUID, edits: Edits) -> dict[str, Any]:
             },
         ).scalar_one()
         if edits.pays_bill_id is not None:
-            _pay_bill_with(db, edits.pays_bill_id, txn_id, currency)
+            _pay_bill_with(db, edits.pays_bill_id, edits.pays_bill_due_on, txn_id, currency)
 
     db.execute(
         text(
@@ -682,7 +714,9 @@ def confirm(db: Session, proposal_id: UUID, edits: Edits) -> dict[str, Any]:
     return {"status": "applied", "transaction_id": str(txn_id)}
 
 
-def _pay_bill_with(db: Session, bill_id: UUID, txn_id: UUID, currency: str) -> None:
+def _pay_bill_with(
+    db: Session, bill_id: UUID, due_on: date | None, txn_id: UUID, currency: str
+) -> None:
     """The confirmed screenshot is the bill's payment: the bill's current due date is marked paid
     and linked to it, so neither the bill nor a "Mark paid" can count it a second time."""
     bill_currency = db.execute(
@@ -694,7 +728,9 @@ def _pay_bill_with(db: Session, bill_id: UUID, txn_id: UUID, currency: str) -> N
     if bill_currency != currency:
         raise InboxError(422, f"That bill is in {bill_currency}. Pick a {bill_currency} account.")
     try:
-        pay_bill(db, bill_id, None, record_payment=False, paid_transaction_id=txn_id)
+        # The due date the card showed: if it was marked paid meanwhile, this refuses (409)
+        # rather than quietly paying the next one.
+        pay_bill(db, bill_id, due_on, record_payment=False, paid_transaction_id=txn_id)
     except BillError as error:
         raise InboxError(error.status, error.message) from None
 

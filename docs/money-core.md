@@ -18,9 +18,11 @@ negative), `negative` says the text showed a minus. The Screenshot Reader copies
 as shown; this turns them into minor units. **Anything ambiguous returns `None`** so the amount
 stays blank and the user is asked (SPEC §2 rule 8). Rules, in order:
 
-1. `None`, empty, or longer than 64 characters → `None`. Text is NFKC-normalised (full-width
-   digits, no-break spaces) and Unicode minus/dash characters count as `-`. Digits must be ASCII
-   0-9 after that. An unknown `currency_hint` → `None`.
+1. `None`, empty, or longer than 64 characters → `None`. Characters that only become digits by
+   normalising (superscripts, subscripts, circled or bracketed digits, fractions) → `None` (`$12⁹⁹` is $12.99 on a shelf label, but normalising would make it
+   1299). Otherwise text is NFKC-normalised (full-width digits, no-break spaces) and Unicode
+   minus/dash characters count as `-`. Digits must be ASCII 0-9 after that. An unknown
+   `currency_hint` → `None`.
 2. Sign: one `-` or `+` before or after the number, or between a leading symbol and the number
    (`-$5`, `$-5`, `5.00-`, `+$20`), or accounting parentheses `($12.00)`. Two signs, or a sign
    inside parentheses, → `None`.
@@ -31,7 +33,8 @@ stays blank and the user is asked (SPEC §2 rule 8). Rules, in order:
    when exactly one code fits both. No marker → the hint; no marker and no hint → `None`. Any
    other letters or symbols (`Total $5`, an unknown code) → `None`.
 4. Number: digits with grouping by `,` `.` space or apostrophe, in groups of three (`1,234,567`)
-   or Indian groups (`1,23,45,678`). Any other grouping → `None`.
+   or Indian groups (`1,23,45,678`). Any other grouping, or a first group starting with 0
+   (`0,123`), → `None`.
    - Both `.` and `,` present: the last one is the decimal point and appears once.
    - One separator appearing several times: grouping, no decimals.
    - One separator appearing once, followed by exactly three digits: exponent 0 → grouping;
@@ -47,7 +50,8 @@ Goldens: `$23.40`+USD → 2340 USD; `$23.40` with no hint → `None`; `US$23.40`
 `Rs. 450`+INR → 45000; `-$5.00`, `$-5.00`, `5.00-`, `($12.00)` → negative; `(-$5)` → `None`;
 `¥1,234`+JPY → 1234; `¥1.5`+JPY → `None`; `KWD 1.234` → 1234 KWD; `1,234`+USD → 123400;
 `1.234`+EUR → `None`; `€23.40`+USD → `None`; `−$23.40 USD` → 2340 USD negative;
-`$23.40 EUR` → `None`; `12,34.56` → `None`; `Total $5` → `None`.
+`$23.40 EUR` → `None`; `12,34.56` → `None`; `Total $5` → `None`; `$12⁹⁹`, `$12¹`, `⑴` → `None`;
+`0,123`+USD → `None`.
 
 ## `money.fx`
 
