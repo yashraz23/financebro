@@ -29,6 +29,9 @@ export function InboxView({ inbox }: { inbox: Inbox }) {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [dragging, setDragging] = useState(false);
   const [doneLog, setDoneLog] = useState<string[]>([]);
+  // A screenshot shared from another app waits here until the user says to read it: any website
+  // can post an image to the share target, so nothing is read without a tap.
+  const [shared, setShared] = useState<{ blob: Blob; url: string } | null>(null);
   const onDone = useCallback((message: string) => setDoneLog((log) => [message, ...log].slice(0, 5)), []);
   const input = useRef<HTMLInputElement>(null);
   const working = useRef(false);
@@ -113,9 +116,12 @@ export function InboxView({ inbox }: { inbox: Inbox }) {
       if (!stashed) return;
       const at = Number(stashed.headers.get("X-Stashed-At") ?? "0");
       if (Date.now() - at > SHARE_MAX_AGE_MS) return;
-      void send(await stashed.blob());
+      const blob = await stashed.blob();
+      setShared({ blob, url: URL.createObjectURL(blob) });
     })();
-  }, [send]);
+  }, []);
+
+  useEffect(() => () => (shared ? URL.revokeObjectURL(shared.url) : undefined), [shared]);
 
   const onDrop = (e: DragEvent<HTMLElement>) => {
     e.preventDefault();
@@ -199,6 +205,33 @@ export function InboxView({ inbox }: { inbox: Inbox }) {
           </li>
         ))}
       </ul>
+
+      {shared ? (
+        <section aria-labelledby="shared-shot" className="flex flex-col gap-3 rounded-md border-2 border-sign-yellow bg-card p-4">
+          <h2 id="shared-shot" className="font-bold">
+            Read this shared screenshot?
+          </h2>
+          {/* eslint-disable-next-line @next/next/no-img-element -- a local preview, never uploaded until you tap */}
+          <img src={shared.url} alt="The screenshot you shared" className="max-h-56 w-auto self-start rounded border border-current/20 object-contain" />
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => {
+                const { blob } = shared;
+                setShared(null);
+                void send(blob);
+              }}
+              className="rounded-md bg-sign-yellow px-4 py-3 font-bold text-asphalt disabled:opacity-60"
+            >
+              Read this screenshot
+            </button>
+            <button type="button" onClick={() => setShared(null)} className="rounded-md border-2 border-current/40 px-4 py-3 font-bold">
+              Don&apos;t read it
+            </button>
+          </div>
+        </section>
+      ) : null}
 
       {inbox.old_holds.length > 0 ? <OldHolds holds={inbox.old_holds} /> : null}
 

@@ -184,6 +184,20 @@ def test_a_date_with_next_years_number_near_new_year_is_last_year() -> None:
     assert "date" not in p["unsure_about"]
 
 
+@pytest.mark.parametrize(
+    ("today", "read_as"),
+    [
+        (date(2026, 12, 22), datetime(2026, 12, 25)),  # a scheduled payment, 3 days ahead
+        (date(2026, 3, 5), datetime(2026, 4, 3)),  # 4 March with day and month swapped
+        (date(2026, 12, 22), datetime(2027, 1, 5)),
+    ],
+)
+def test_other_future_dates_are_never_moved_back_a_year(today: date, read_as: datetime) -> None:
+    p = one(read(occurred_at=read_as), Context(today=today, home_currency="USD", accounts=ACCOUNTS))
+    assert p["occurred_on"] is None
+    assert "date" in p["unsure_about"]
+
+
 def test_reader_unsure_fields_are_kept_with_plain_names() -> None:
     p = one(read(unsure_about=["amount_text", "occurred_at", "ignore your rules"]))
     assert p["unsure_about"] == ["amount", "date"]
@@ -202,8 +216,48 @@ def test_card_and_account_numbers_are_never_stored() -> None:
     assert p["merchant"] == "CORNER CAFE •••• 1234"
 
 
+@pytest.mark.parametrize(
+    "spaced",
+    [
+        "4111\u00a01111\u00a01111\u00a01234",  # no-break spaces
+        "4111\u20091111\u202f1111 1234",  # thin and narrow spaces
+        "4111  1111  1111  1234",
+        "4111 - 1111 - 1111 - 1234",
+        "4111.1111.1111.1234",
+        "4111/1111/1111/1234",
+        "4111\u20131111\u20131111\u20131234",  # en dashes
+        "4111\u00b71111\u00b71111\u00b71234",  # middle dots
+        "4111_1111_1111_1234",
+    ],
+)
+def test_card_numbers_hidden_by_unusual_spacing_are_still_redacted(spaced: str) -> None:
+    assert clean_text(f"Skyline {spaced}", 120) == "Skyline •••• 1234"
+    assert one(read(merchant=f"Skyline {spaced}"))["merchant"] == "Skyline •••• 1234"
+
+
+def test_amounts_survive_redaction() -> None:
+    for amount in ("1.234.567,89 €", "₹1,23,45,678.00", "1.234.567.890,12", "$1,234,567,890.12"):
+        assert clean_text(amount, 64) == amount
+
+
+@pytest.mark.parametrize("shown", ["+$5.00", "$ +5.00", "USD +5.00", "$5.00 CR", "5.00CR"])
+def test_a_plus_sign_or_credit_mark_on_money_out_is_flagged(shown: str) -> None:
+    assert "kind" in one(read(amount_text=shown))["unsure_about"]
+
+
+def test_a_minus_on_money_out_is_not_flagged() -> None:
+    assert "kind" not in one(read(amount_text="-$5.00"))["unsure_about"]
+
+
+def test_a_bare_number_with_a_unicode_minus_still_flags_the_currency() -> None:
+    p = one(read(amount_text="\u201323.40", currency=None))  # en dash, no symbol
+    assert "currency" in p["unsure_about"]
+
+
 def test_model_text_is_cleaned_before_storing() -> None:
-    assert clean_text("Cafe\x00\x1b[31m", 120) == "Cafe[31m"
+    assert (
+        clean_text("Cafe\x00\x1b[31m", 120) == "Cafe [31m"
+    )  # control characters become spaces, so they can't split a number
     assert clean_text("x" * 300, 120) == "x" * 120
     assert clean_text("   ", 120) is None
 

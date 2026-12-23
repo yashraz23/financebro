@@ -1,19 +1,33 @@
 // Service worker: only for Android's share sheet (SPEC §7.1 "the Android share menu once the app
 // is installed"). It caches no pages and no data.
 //
-// A shared screenshot arrives as a POST to /share-target. The worker keeps it in Cache Storage
-// on this device for at most 10 minutes and opens /inbox?share=1, where the page reads it once,
-// deletes it, and prepares and uploads it like any other screenshot. Signing out deletes it too.
+// A shared screenshot arrives as a POST to /share-target. The worker keeps it in Cache Storage on
+// this device for at most 10 minutes and opens /inbox?share=1, where the user sees it and taps
+// "Read this screenshot". Any website can post to this URL, so that tap is the real safeguard;
+// a post that carries another site's referrer is also refused (a site can hide its referrer, so
+// this alone isn't enough). Signing out deletes the stash, and so does any page load once it is
+// older than 10 minutes.
 const CACHE = "share-target";
 const KEY = "/shared-image";
 const MAX_BYTES = 10 * 1024 * 1024;
+const MAX_AGE_MS = 10 * 60 * 1000;
+
+async function dropStale() {
+  if (!(await caches.has(CACHE))) return;
+  const cache = await caches.open(CACHE);
+  const stashed = await cache.match(KEY);
+  const at = Number(stashed?.headers.get("X-Stashed-At") ?? "0");
+  if (!stashed || Date.now() - at > MAX_AGE_MS) await caches.delete(CACHE);
+}
 
 self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener("activate", (event) => event.waitUntil(Promise.all([self.clients.claim(), dropStale()])));
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin || event.request.method !== "POST") return;
+  if (url.origin !== self.location.origin) return;
+  if (event.request.mode === "navigate") event.waitUntil(dropStale());
+  if (event.request.method !== "POST") return;
 
   if (url.pathname === "/auth/signout") {
     event.waitUntil(caches.delete(CACHE)); // never leave a shared image behind for the next person
@@ -24,6 +38,11 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     (async () => {
       try {
+        // The share sheet sends no referrer; a form on another website does.
+        const referrer = event.request.referrer;
+        if (referrer && new URL(referrer).origin !== self.location.origin) {
+          return Response.redirect("/inbox?share=retry", 303);
+        }
         const data = await event.request.formData();
         const file = data.get("image");
         await caches.delete(CACHE);

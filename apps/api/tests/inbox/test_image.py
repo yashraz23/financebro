@@ -88,7 +88,21 @@ def test_tall_scrolling_screenshots_keep_their_full_size() -> None:
     assert (cleaned.width, cleaned.height) == (1080, 9000)
 
 
-def test_over_16_megapixels_is_refused() -> None:
+def test_only_one_image_is_decoded_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    import pipelines.inbox.image as module
+
+    monkeypatch.setattr(module, "BUSY_WAIT_SECONDS", 0.01)
+    assert module._DECODING.acquire()  # someone else is decoding
+    try:
+        with pytest.raises(ImageRejected) as caught:
+            clean_image(_png())
+        assert caught.value.code == "busy"
+    finally:
+        module._DECODING.release()
+    assert clean_image(_png()).width == 40  # and free again afterwards
+
+
+def test_over_12_megapixels_is_refused() -> None:
     with pytest.raises(ImageRejected) as caught:
         clean_image(_png(size=(4001, MAX_PIXELS // 4000)))
     assert caught.value.code == "too_many_pixels"

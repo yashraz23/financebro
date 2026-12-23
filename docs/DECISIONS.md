@@ -291,7 +291,8 @@ A follow-up fix check confirmed all 12 fixes, and found regressions in them, now
 **D-017 · 2026-12-22 · §3, §4, §6, §7.1, §9, §10, §12 M3**: The screenshot Inbox. A design draft
 was checked against live docs and attacked by a reviewer before building; these are the results.
 - **Images live in Postgres, not Supabase Storage** (`upload_images.bytes`, cleaned JPEG, at most
-  24 hours). The sweep that deletes them is one SQL statement run by pg_cron every 10 minutes, with
+  24 hours). The sweep that deletes them is one SQL statement run by pg_cron every 5 minutes (it
+  takes anything due within the next 10, so nothing outlives 24 hours), with
   no API, key or HTTP call involved, so it works while the free API sleeps. Storage blocks direct
   deletes (`storage.protect_delete()` trigger), so it would need pg_net plus a vault secret and a
   retry loop. One isolation model is tested instead of two, and no extra local containers run. An
@@ -305,10 +306,14 @@ was checked against live docs and attacked by a reviewer before building; these 
   "already added".
 - **Intake:** the browser redraws the screenshot as JPEG (at most 12 MP, under 3.5 MB), so location
   data never leaves the phone. The server checks the real type from the bytes (PNG, JPEG, WebP),
-  10 MB, and 16 MP from the header before decoding, then copies the pixels into a fresh image,
-  so no EXIF, XMP, ICC profile, comment or PNG text survives. The body is a raw image read in chunks
-  (no multipart parsing, no file name, no temp files). The fingerprint is a SHA-256 of the cleaned
-  pixels; exact on purpose, since a near-match could merge two different receipts. Duplicate flags
+  10 MB, and 12 MP from the header before decoding, then saves the decoded pixels as a new JPEG
+  with all metadata dropped, so no EXIF, XMP, ICC profile, comment or PNG text survives. One image
+  is decoded at a time per process (others wait up to 20 s, then get "busy"), because a 12 MP
+  decode needs well over 100 MB and the free server has 512 MB; a per-user limit runs before the
+  body is read. The body is a raw image read in chunks (no multipart parsing, no file name, no temp
+  files). The fingerprint is a SHA-256 of the cleaned JPEG (the encoder is deterministic, so the
+  same pixels give the same fingerprint); exact on purpose, since a near-match could merge two
+  different receipts. Duplicate flags
   are the main defence, and "Read it again anyway" re-reads a screenshot after "Already added".
 - **Upload in three steps**, so no transaction is open during the model call: a per-user advisory
   lock covers the in-flight and "already added" checks, a 10-per-minute rate limit, the monthly
@@ -357,11 +362,61 @@ was checked against live docs and attacked by a reviewer before building; these 
   (unique per case, and it survives the browser's re-encode). It runs only when ENV is local or
   test AND the database host is this machine.
 - **Android share target:** manifest `share_target`, and a service worker that only catches that
-  POST (and clears its stash on sign-out). It keeps the image on the device for at most 10 minutes
-  until the Inbox reads it once. If the worker isn't running, `/share-target` answers with a redirect
-  that ignores the image. PNG icons (192, 512, maskable) make the app installable.
+  POST. Any website can post to that URL, so a post whose referrer is another site is refused, and
+  the Inbox shows the shared image with "Read this screenshot": nothing is read without that tap.
+  The stash is deleted on sign-out, when the Inbox takes it, and on any page load once it is
+  over 10 minutes old; a waiting one opens the Inbox after sign-in. If the worker isn't running,
+  `/share-target` answers with a redirect that ignores the image. PNG icons (192, 512, maskable)
+  make the app installable.
 - **Deferred:** Split and Split Buddy on the card move to M4 with groups, invites and expense
   entry. The signup waitlist at 80% of the app cap moves to M8 (open signup). Tall screenshots are
   sent whole; tiling them for the model is a later accuracy fix if the eval shows a need.
 - `POST /accounts` adds an account (checking, savings, cash or card), so a card purchase or a
   euro receipt has somewhere to go.
+- **Fixes from the end-of-M3 review** (spec and security reviewers; the money reviewer and the
+  verifier hit a usage limit, so each finding was checked by hand against the code before fixing):
+  - Card numbers split by no-break or thin spaces, double spaces, " - ", dots or slashes were
+    stored. Text is now normalised before redaction, and dotted or slashed runs of 12+ digits are
+    redacted too. Amounts with "." or "," grouping survive (a space-grouped amount of 12 million
+    or more would be masked, but it is parsed before redaction).
+  - A screenshot of a bill payment is matched to the bill (similar name, or the exact amount,
+    within 10 days of its due date) and the card offers "This pays your Rent bill": the payment is
+    linked to that due date (`services/bills.py`, shared with Mark paid) and left out of everyday
+    spending, so it is never counted twice. Bills also gained "Mark paid without adding a payment".
+  - A hold on another account (a card) couldn't be settled from the card: the hold's account is now
+    sent, ticking the box switches to it, and a wrong account gets its own message.
+  - Duplicates are compared with transactions from 3 days before the earliest pending reading,
+    not just the last 30 days, and a foreign receipt matches in the currency it showed.
+  - A discard made while a screenshot was being read was undone when the read finished; the read
+    now checks the upload under a lock first.
+  - The "finished proposals are frozen" trigger also blocked the foreign key clearing `upload_id`
+    when an upload or account is deleted; it now watches only the decision columns.
+  - Inserts name only the columns the API sends (column grants), so dates, status and deadlines
+    can't be forged even if the Data API were switched on; one usage row costs at most $1.
+  - Timeouts count against the allowance and the cap at the conservative estimate; a reading in
+    another currency can't be confirmed without the account-currency amount; clearing the merchant
+    stores none of the reader's text; a "+" or "CR" on money out is flagged "check".
+  - The scorer counts any proposal on a declined-or-request screen that matches nothing expected
+    (any amount, or none) as money moving, and a lost real transaction on an injection screen as
+    the instruction followed.
+- PR #5 was merged before the review fixes landed, so they follow in a new PR. The changes to
+  the already-merged inbox migration moved into `20261223002150_inbox_hardening.sql` (column
+  grants, usage ceilings, trigger columns, the 5-minute sweep), and the merged file is unchanged.
+- **Fixes from the M3 fix check** (a money/pipeline reviewer, a fix checker and an independent
+  `money.parse` oracle: 350 tests written from the contract alone, all passing):
+  - `money.parse` refuses characters that only become digits by normalising (`$12⁹⁹` had read as
+    $1,299.00) and a first group starting with 0 (`0,123`).
+  - Only the New Year slip ("Dec 28" given this year's number in early January) is moved back a
+    year; any other future date stays blank and is flagged.
+  - Changing a card's account to another currency empties the amount, so a reading is never
+    saved as the same number in a different currency.
+  - The Inbox looks back a week before the earliest reading, so a 4-7 day old hold is offered;
+    a settled hold also counts at the date of the screenshot that settled it, so a later copy of
+    the final charge is flagged.
+  - A bill is pre-ticked only when its name and amount both fit (or it has no set amount), bills
+    already paid for their current date aren't offered, and the card pays the due date it showed
+    (a 409 if that date was paid meanwhile).
+  - Every Unicode dash, the middle dot and the underscore count as separators when redacting;
+    "+" anywhere (after normalising) and a glued "CR" flag money out; the bare-number currency
+    flag ignores dashes. Usage figures are clamped to the table's ceilings. A waiting shared
+    screenshot redirects to the Inbox at most once.

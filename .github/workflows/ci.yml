@@ -122,3 +122,14 @@ jobs:
             exit 1
           fi
           echo "no AI attribution in $(git rev-list --count "$range") commits"
+      - name: Never edit a migration that is already on the base branch
+        # CLAUDE.md: applied migrations are never edited. The local guard hook reads the local
+        # origin/main, which can be stale; this compares with the real base branch.
+        run: |
+          base="origin/${{ github.base_ref }}"
+          changed=$(git diff --name-status "$base"...HEAD -- supabase/migrations | awk '$1 != "A" {print $2}')
+          if [ -n "$changed" ]; then
+            echo "::error::these migrations are already on ${{ github.base_ref }} and were changed: $changed"
+            exit 1
+          fi
+          echo "no applied migration changed"

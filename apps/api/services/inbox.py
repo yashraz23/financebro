@@ -13,7 +13,7 @@ and the last one to finish always deletes the image.
 
 import json
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -26,9 +26,10 @@ from core.config import get_settings
 from core.db import user_session
 from core.llm import Usage
 from money.parse import parse_amount_text
-from pipelines.inbox.dedupe import Seen, flags_for
+from pipelines.inbox.dedupe import LOOKBACK_DAYS, DueBill, Seen, find_bill, flags_for
 from pipelines.inbox.image import CleanImage
 from pipelines.inbox.interpret import (
+    MONEY_OUT,
     PAYLOAD_VERSION,
     AccountRef,
     Context,
@@ -36,6 +37,7 @@ from pipelines.inbox.interpret import (
     signed,
 )
 from pipelines.inbox.reader import Reader, ReadOutcome
+from services.bills import BillError, pay_bill
 
 ACTIVE = ("reading", "ready")
 _LOCK_SALT = 7_301  # namespaces the per-user advisory lock
@@ -191,9 +193,11 @@ def _record_usage(db: Session, usage: Usage, upload_id: str, ok: bool) -> None:
         {
             "m": usage.model,
             "p": usage.provider,
-            "i": usage.input_tokens,
-            "o": usage.output_tokens,
-            "c": usage.cost_micro_usd,
+            # Clamped to the table's ceilings, so an outsized figure is recorded at the ceiling
+            # instead of failing the insert and making the read free.
+            "i": min(usage.input_tokens, 10_000_000),
+            "o": min(usage.output_tokens, 10_000_000),
+            "c": min(usage.cost_micro_usd, 1_000_000),
             "ok": ok,
             "u": upload_id,
         },
@@ -204,6 +208,12 @@ def _finish(claims: Claims, started: Started, outcome: ReadOutcome) -> None:
     with user_session(claims) as db:
         if outcome.usage is not None:
             _record_usage(db, outcome.usage, started.upload_id, outcome.error is None)
+        status = db.execute(
+            text("select status from public.uploads where id = :u for update"),
+            {"u": started.upload_id},
+        ).scalar_one()
+        if status != "reading":
+            return  # the user discarded it (or the sweep failed it) while it was being read
         if outcome.error is not None or outcome.result is None:
             _close(db, started.upload_id, "failed", error_code=outcome.error or "reader_failed")
             return
@@ -320,28 +330,74 @@ def inbox(db: Session) -> dict[str, Any]:
         .mappings()
         .all()
     )
+    # Compare with every transaction from a week before the earliest reading onwards, however
+    # old: a statement from last month must still find the purchase typed in last month, and a
+    # final charge must find a hold from up to 7 days before it.
+    days = [_payload_day(p["payload"], p["created_at"], tz) for p in proposals]
     txns = (
         db.execute(
             text(
-                "select id, amount_minor, currency, merchant, occurred_at, status"
-                " from public.transactions where occurred_at > now() - interval '30 days'"
-            )
+                "select id, account_id, amount_minor, currency, merchant, occurred_at, status,"
+                " original_amount_minor, original_currency from public.transactions"
+                " where occurred_at >= :start"
+            ),
+            {"start": datetime.combine(min(days) - timedelta(days=LOOKBACK_DAYS), time(0), UTC)},
         )
         .mappings()
         .all()
+        if days
+        else []
     )
-    seen = [
-        Seen(
-            ref=str(t["id"]),
-            source="transaction",
-            amount_minor=t["amount_minor"],
-            currency=t["currency"],
-            merchant=t["merchant"],
-            on=_local_day(t["occurred_at"], tz),
-            pending=t["status"] == "pending",
+    seen: list[Seen] = []
+    for t in txns:
+        day = _local_day(t["occurred_at"], tz)
+        common = {
+            "ref": str(t["id"]),
+            "source": "transaction",
+            "merchant": t["merchant"],
+            "on": day,
+        }
+        seen.append(
+            Seen(
+                **common,
+                amount_minor=t["amount_minor"],
+                currency=t["currency"],
+                pending=t["status"] == "pending",
+                account_id=str(t["account_id"]),
+            )
         )
-        for t in txns
-    ]
+        if t["original_currency"]:  # a foreign receipt matches in the currency it showed
+            seen.append(
+                Seen(
+                    **common,
+                    amount_minor=t["original_amount_minor"],
+                    currency=t["original_currency"],
+                )
+            )
+    # A settled hold keeps the hold's date, so the screenshot that settled it also stands for that
+    # transaction at the date it showed: a later copy of the final charge is still flagged.
+    if days:
+        for a in db.execute(
+            text(
+                "select t.id, t.amount_minor, t.currency, t.merchant, p.payload ->> 'occurred_on'"
+                " as shown_on, p.created_at from public.proposals p"
+                " join public.transactions t on t.id = (p.payload ->> 'transaction_id')::uuid"
+                " where p.status = 'applied' and p.source_lane = 'inbox'"
+                " and p.applied_at >= :start"
+            ),
+            {"start": datetime.combine(min(days) - timedelta(days=LOOKBACK_DAYS), time(0), UTC)},
+        ).mappings():
+            shown = date.fromisoformat(a["shown_on"]) if a["shown_on"] else None
+            seen.append(
+                Seen(
+                    ref=str(a["id"]),
+                    source="transaction",
+                    amount_minor=a["amount_minor"],
+                    currency=a["currency"],
+                    merchant=a["merchant"],
+                    on=shown or _local_day(a["created_at"], tz),
+                )
+            )
     for p in proposals:
         pay = p["payload"]
         if pay.get("amount_minor") and pay.get("currency"):
@@ -356,6 +412,19 @@ def inbox(db: Session) -> dict[str, Any]:
                     upload_id=str(p["upload_id"]) if p["upload_id"] else None,
                 )
             )
+    bills = [
+        DueBill(str(b.id), b.name, b.amount_minor, b.currency, b.next_due_on)
+        for b in db.execute(
+            text(
+                # Not a due date that is already paid or skipped (a paid one-time bill stays on
+                # its date): offering it would mark the next one paid by mistake.
+                "select b.id, b.name, b.amount_minor, b.currency, b.next_due_on"
+                " from public.bills b where b.archived_at is null and not exists ("
+                "  select 1 from public.bill_occurrences o where o.bill_id = b.id"
+                "  and o.due_on = b.next_due_on and o.status in ('paid', 'skipped'))"
+            )
+        )
+    ]
 
     by_upload: dict[str, list[dict[str, Any]]] = {}
     for p in proposals:
@@ -363,6 +432,7 @@ def inbox(db: Session) -> dict[str, Any]:
         day = _payload_day(pay, p["created_at"], tz)
         duplicates: list[dict[str, Any]] = []
         hold: dict[str, Any] | None = None
+        pays_bill: dict[str, Any] | None = None
         if pay.get("amount_minor") and pay.get("currency"):
             f = flags_for(
                 ref=str(p["id"]),
@@ -376,6 +446,20 @@ def inbox(db: Session) -> dict[str, Any]:
             )
             duplicates = [_seen_view(d) for d in f.duplicates]
             hold = _seen_view(f.hold) if f.hold else None
+            if pay["kind"] in MONEY_OUT and not pay.get("pending"):
+                found = find_bill(
+                    pay["amount_minor"], pay["currency"], pay.get("merchant"), day, bills
+                )
+                if found is not None:
+                    bill, preselect = found
+                    pays_bill = {
+                        "id": bill.id,
+                        "name": bill.name,
+                        "due_on": bill.due_on.isoformat(),
+                        "amount_minor": bill.amount_minor,
+                        "currency": bill.currency,
+                        "preselect": preselect,
+                    }
         by_upload.setdefault(str(p["upload_id"]), []).append(
             {
                 "id": str(p["id"]),
@@ -383,6 +467,7 @@ def inbox(db: Session) -> dict[str, Any]:
                 "suggested_date": day.isoformat(),
                 "duplicates": duplicates,
                 "replaces_hold": hold,
+                "pays_bill": pays_bill,
             }
         )
 
@@ -446,6 +531,7 @@ def _seen_view(s: Seen) -> dict[str, Any]:
     return {
         "id": s.ref,
         "source": s.source,
+        "account_id": s.account_id,
         "amount_minor": abs(s.amount_minor),
         "currency": s.currency,
         "merchant": s.merchant,
@@ -465,6 +551,9 @@ class Edits:
     category: str | None
     occurred_on: date | None
     replace_hold_id: UUID | None
+    pays_bill_id: UUID | None = None
+    pays_bill_due_on: date | None = None  # the due date the card showed
+    merchant_set: bool = False  # the user sent a merchant, even an empty one (cleared it)
 
 
 def _lock_pending(db: Session, proposal_id: UUID) -> dict[str, Any]:
@@ -520,16 +609,18 @@ def confirm(db: Session, proposal_id: UUID, edits: Edits) -> dict[str, Any]:
             original = (pay["amount_minor"], pay["currency"])
     elif pay.get("currency") == currency and pay.get("amount_minor"):
         amount = pay["amount_minor"]
+    elif pay.get("currency") and pay["currency"] != currency:
+        # The screenshot was in another currency: only the user knows what the account paid.
+        raise InboxError(
+            422,
+            f"This was in {pay['currency']}. Type what it cost in {currency}, "
+            f"or pick a {pay['currency']} account.",
+        )
     else:
-        # Read again with the account's currency: "¥1,200" is 1200 in yen and 120000 in yuan.
+        # No currency was clear on the screen: read it again with the account's currency
+        # ("¥1,200" is 1200 in yen and 120000 in yuan).
         again = parse_amount_text(pay.get("amount_text"), currency)
         if again is None or again.minor == 0:
-            if pay.get("currency") and pay["currency"] != currency:
-                raise InboxError(
-                    422,
-                    f"This was in {pay['currency']}. Type what it cost in {currency}, "
-                    f"or pick a {pay['currency']} account.",
-                )
             raise InboxError(422, "Type the amount first.")
         amount = again.minor
 
@@ -543,42 +634,55 @@ def confirm(db: Session, proposal_id: UUID, edits: Edits) -> dict[str, Any]:
     occurred_at = (
         None if day >= now.astimezone(tz).date() else datetime.combine(day, time(12, 0), UTC)
     )
-    merchant = edits.merchant if edits.merchant is not None else pay.get("merchant")
+    merchant = (edits.merchant or None) if edits.merchant_set else pay.get("merchant")
     category = edits.category or pay.get("category")
     pending = bool(pay.get("pending")) and kind == "purchase"
     amount_signed = signed(kind, amount)
 
+    if edits.replace_hold_id is not None and edits.pays_bill_id is not None:
+        raise InboxError(422, "A payment can settle a hold or pay a bill, not both.")
     if edits.replace_hold_id is not None:
         if kind != "purchase":
             raise InboxError(422, "Only a purchase can replace a pending hold.")
+        hold = (
+            db.execute(
+                text(
+                    "select t.account_id, t.status, t.kind, a.name from public.transactions t"
+                    " join public.accounts a on a.id = t.account_id where t.id = :h for update"
+                ),
+                {"h": edits.replace_hold_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if hold is None or hold["status"] != "pending" or hold["kind"] != "purchase":
+            raise InboxError(
+                409, "That hold was already settled or removed. Add this as new instead."
+            )
+        if hold["account_id"] != account["id"]:
+            raise InboxError(
+                422, f"That hold is on {hold['name']}. Pick that account to replace it."
+            )
         # Only the difference moves the balance: the hold keeps its date and account.
         txn_id = db.execute(
             text(
                 "update public.transactions set amount_minor = :amt, status = 'posted',"
                 " merchant = coalesce(:m, merchant), category = coalesce(:c, category)"
-                " where id = :h and status = 'pending' and kind = 'purchase'"
-                " and account_id = :a returning id"
+                " where id = :h returning id"
             ),
-            {
-                "amt": amount_signed,
-                "m": merchant,
-                "c": category,
-                "h": edits.replace_hold_id,
-                "a": account["id"],
-            },
-        ).scalar_one_or_none()
-        if txn_id is None:
-            raise InboxError(
-                409, "That hold was already settled or removed. Add this as new instead."
-            )
+            {"amt": amount_signed, "m": merchant, "c": category, "h": edits.replace_hold_id},
+        ).scalar_one()
     else:
+        paying_bill = edits.pays_bill_id is not None
+        if paying_bill and kind not in MONEY_OUT:
+            raise InboxError(422, "Only money going out can pay a bill.")
         txn_id = db.execute(
             text(
                 "insert into public.transactions (account_id, amount_minor, currency, kind,"
                 " merchant, category, occurred_at, source, status, original_amount_minor,"
-                " original_currency)"
+                " original_currency, excluded_from_spend)"
                 " values (:a, :amt, :cur, :k, :m, :c, coalesce(:at, now()), 'screenshot', :st,"
-                " :oa, :oc) returning id"
+                " :oa, :oc, :ex) returning id"
             ),
             {
                 "a": account["id"],
@@ -591,8 +695,12 @@ def confirm(db: Session, proposal_id: UUID, edits: Edits) -> dict[str, Any]:
                 "st": "pending" if pending else "posted",
                 "oa": signed(kind, original[0]) if original else None,
                 "oc": original[1] if original else None,
+                # A bill payment lowers the balance but is never everyday spending (D-016).
+                "ex": paying_bill,
             },
         ).scalar_one()
+        if edits.pays_bill_id is not None:
+            _pay_bill_with(db, edits.pays_bill_id, edits.pays_bill_due_on, txn_id, currency)
 
     db.execute(
         text(
@@ -604,6 +712,27 @@ def confirm(db: Session, proposal_id: UUID, edits: Edits) -> dict[str, Any]:
     )
     _finish_upload(db, row["upload_id"])
     return {"status": "applied", "transaction_id": str(txn_id)}
+
+
+def _pay_bill_with(
+    db: Session, bill_id: UUID, due_on: date | None, txn_id: UUID, currency: str
+) -> None:
+    """The confirmed screenshot is the bill's payment: the bill's current due date is marked paid
+    and linked to it, so neither the bill nor a "Mark paid" can count it a second time."""
+    bill_currency = db.execute(
+        text("select currency from public.bills where id = :b and archived_at is null"),
+        {"b": bill_id},
+    ).scalar_one_or_none()
+    if bill_currency is None:
+        raise InboxError(404, "Bill not found.")
+    if bill_currency != currency:
+        raise InboxError(422, f"That bill is in {bill_currency}. Pick a {bill_currency} account.")
+    try:
+        # The due date the card showed: if it was marked paid meanwhile, this refuses (409)
+        # rather than quietly paying the next one.
+        pay_bill(db, bill_id, due_on, record_payment=False, paid_transaction_id=txn_id)
+    except BillError as error:
+        raise InboxError(error.status, error.message) from None
 
 
 def discard(db: Session, proposal_id: UUID) -> dict[str, Any]:

@@ -23,8 +23,9 @@ const UNSURE_LABEL: Record<string, string> = {
 };
 
 // SPEC §8: the button says what happens.
-function actionLabel(kind: ProposalKind, pendingHold: boolean, shown: string): string {
+function actionLabel(kind: ProposalKind, pendingHold: boolean, shown: string, bill: string | null): string {
   if (!shown) return "Add";
+  if (bill) return `Add ${shown} and mark ${bill} paid`;
   if (kind === "purchase") return pendingHold ? `Add pending ${shown} hold` : `Add ${shown} to spending`;
   if (kind === "refund") return `Add ${shown} refund`;
   if (kind === "transfer_out") return `Add ${shown} sent`;
@@ -32,6 +33,8 @@ function actionLabel(kind: ProposalKind, pendingHold: boolean, shown: string): s
 }
 
 function suggestedAccount(p: InboxProposal, accounts: Account[]): string {
+  const hold = p.replaces_hold?.account_id;
+  if (hold && accounts.some((a) => a.id === hold)) return hold; // the box starts ticked
   if (p.account_id && accounts.some((a) => a.id === p.account_id)) return p.account_id;
   return (accounts.find((a) => a.currency === p.currency) ?? accounts[0])?.id ?? "";
 }
@@ -50,12 +53,22 @@ export function ProposalCard({
   const account = accounts.find((a) => a.id === accountId);
   const sameCurrency = !p.currency || account?.currency === p.currency;
   const [kind, setKind] = useState<ProposalKind>(p.kind);
-  const [amountText, setAmountText] = useState(
-    p.amount_minor !== null && p.currency && sameCurrency ? minorToInput(p.amount_minor, p.currency) : "",
-  );
+  // The amount read from the screen only fills the box while the account is in that currency.
+  // Switching to an account in another currency empties it: the user types what that account
+  // paid, never the same number in a different currency.
+  const prefill = (currency: string | undefined) =>
+    p.amount_minor !== null && p.currency && currency === p.currency ? minorToInput(p.amount_minor, p.currency) : "";
+  const [amountText, setAmountText] = useState(() => prefill(account?.currency ?? p.currency ?? undefined));
+  const chooseAccount = (id: string) => {
+    const next = accounts.find((a) => a.id === id);
+    if (next && next.currency !== account?.currency) setAmountText(prefill(next.currency));
+    setAccountId(id);
+  };
   const [merchant, setMerchant] = useState(p.merchant ?? "");
   const [date, setDate] = useState(p.occurred_on ?? p.suggested_date);
   const [replaceHold, setReplaceHold] = useState(Boolean(p.replaces_hold));
+  const [paysBill, setPaysBill] = useState(Boolean(p.pays_bill?.preselect) && !p.replaces_hold);
+  const holdAccount = p.replaces_hold?.account_id ?? null;
   const [message, setMessage] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const [busy, start] = useTransition();
@@ -84,6 +97,10 @@ export function ProposalCard({
     const input: ConfirmInput = { account_id: accountId, kind, amount_minor: amount, occurred_on: date };
     if (merchant.trim() !== (p.merchant ?? "")) input.merchant = merchant.trim();
     if (replaceHold && p.replaces_hold && kind === "purchase") input.replace_hold_id = p.replaces_hold.id;
+    else if (paysBill && p.pays_bill && (kind === "purchase" || kind === "transfer_out")) {
+      input.pays_bill_id = p.pays_bill.id;
+      input.pays_bill_due_on = p.pays_bill.due_on; // the date shown, not whatever is due by now
+    }
     start(async () => {
       const result = await runAction(() => confirmProposal(p.id, input));
       if (result.ok) {
@@ -184,7 +201,13 @@ export function ProposalCard({
         </label>
         <label className="flex flex-col gap-1 sm:col-span-2">
           <span className="font-bold">Account</span>
-          <select value={accountId} onChange={(e) => setAccountId(e.target.value)} required className={field}>
+          <select
+            value={accountId}
+            onChange={(e) => chooseAccount(e.target.value)}
+            required
+            disabled={replaceHold && holdAccount !== null && kind === "purchase"}
+            className={field}
+          >
             {accounts.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name} ({a.currency})
@@ -196,17 +219,48 @@ export function ProposalCard({
 
       {p.replaces_hold && kind === "purchase" ? (
         <label className="flex items-start gap-2">
-          <input type="checkbox" checked={replaceHold} onChange={(e) => setReplaceHold(e.target.checked)} className="mt-1 size-5" />
+          <input
+            type="checkbox"
+            checked={replaceHold}
+            onChange={(e) => {
+              setReplaceHold(e.target.checked);
+              // A hold is settled on the account it's on.
+              if (e.target.checked && holdAccount) chooseAccount(holdAccount);
+              if (e.target.checked) setPaysBill(false);
+            }}
+            className="mt-1 size-5"
+          />
           <span>
             This replaces your pending {formatMinor(p.replaces_hold.amount_minor, p.replaces_hold.currency)} hold
             {p.replaces_hold.merchant ? ` at ${p.replaces_hold.merchant}` : ""} from {p.replaces_hold.date}
+            {!replaceHold ? ". If it's the same purchase, tick this, or it will be counted twice." : ""}
+          </span>
+        </label>
+      ) : null}
+      {p.pays_bill && (kind === "purchase" || kind === "transfer_out") ? (
+        <label className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            checked={paysBill}
+            onChange={(e) => {
+              setPaysBill(e.target.checked);
+              if (e.target.checked) setReplaceHold(false);
+            }}
+            className="mt-1 size-5"
+          />
+          <span>
+            This pays your {p.pays_bill.name} bill due {p.pays_bill.due_on}
+            {p.pays_bill.amount_minor !== null ? ` (${formatMinor(p.pays_bill.amount_minor, p.pays_bill.currency)})` : ""}. It
+            will be marked paid and won&apos;t be counted twice.
           </span>
         </label>
       ) : null}
 
       <div className="flex flex-wrap gap-3">
         <button type="submit" disabled={busy} className="rounded-md bg-sign-yellow px-4 py-3 font-bold text-asphalt disabled:opacity-60">
-          {busy ? "Saving..." : actionLabel(kind, pendingHold, shown)}
+          {busy
+            ? "Saving..."
+            : actionLabel(kind, pendingHold, shown, paysBill && p.pays_bill && (kind === "purchase" || kind === "transfer_out") ? p.pays_bill.name : null)}
         </button>
         <button type="button" onClick={onDiscard} disabled={busy} className="rounded-md border-2 border-current/40 px-4 py-3 font-bold disabled:opacity-60">
           Discard

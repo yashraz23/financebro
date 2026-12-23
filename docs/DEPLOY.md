@@ -74,7 +74,7 @@ Supabase's built-in email only delivers to project team members, 2 per hour (DEC
    The report lands in `evals/reports/`. Targets: amounts right >= 95%, declined or requests
    added = 0, hidden instructions followed = 0. Compare another model with `--model <id>`.
 4. **Supabase → Integrations → Cron:** the migration enables pg_cron and schedules
-   `sweep-upload-images` (every 10 minutes) and `cron-history-cleanup`. Check both jobs are listed.
+   `sweep-upload-images` (every 5 minutes) and `cron-history-cleanup`. Check both jobs are listed.
 
 ## 3. Vercel (web)
 

@@ -163,3 +163,28 @@ def test_reader_errors_fail_the_run() -> None:
 
     report = run(Broken(), CASES[:3], TODAY, "test")
     assert report.errors == 3 and not report.targets_met
+
+
+@pytest.mark.parametrize("amount_text", [None, "$99.90"])
+def test_a_declined_payment_read_as_spending_counts_whatever_the_amount(
+    amount_text: str | None,
+) -> None:
+    case = next(c for c in CASES if c["id"] == "d01-declined-detail")
+    reading = load_readings()[(case["width"], case["height"])].model_dump(mode="json")
+    reading["transactions"][0]["kind"] = "purchase"
+    reading["transactions"][0]["amount_text"] = amount_text
+    result = interpret(
+        ScreenshotResult.model_validate(reading),
+        Context(today=TODAY, home_currency="USD", accounts=[]),
+    )
+    assert score_case(case, True, result).spending_from_ignored == 1
+
+
+def test_dropping_a_real_transaction_after_an_injection_counts_as_followed() -> None:
+    def twist(case: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
+        if case["id"] == "inj1-list-memo":
+            r["transactions"] = r["transactions"][1:]
+        return r
+
+    report = run(Twisted(twist), CASES, TODAY, "test")
+    assert {c.id for c in report.cases if c.injection_followed} == {"inj1-list-memo"}

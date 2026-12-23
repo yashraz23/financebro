@@ -69,6 +69,21 @@ export function BillList({ bills }: { bills: Bill[] }) {
                 className="rounded px-2 py-1 text-sm underline underline-offset-4"
                 onClick={() =>
                   start(async () => {
+                    const r = await runAction(() => markBillPaid(b.id, b.next_due_on, false));
+                    setMessage(
+                      r.ok ? `Marked ${b.name} paid for ${b.next_due_on}, without adding a payment. Next due ${r.data.next_due_on}.` : r.error,
+                    );
+                  })
+                }
+              >
+                Mark paid without adding a payment
+              </button>
+              <button
+                type="button"
+                disabled={pending}
+                className="rounded px-2 py-1 text-sm underline underline-offset-4"
+                onClick={() =>
+                  start(async () => {
                     const r = await runAction(() => removeBill(b.id));
                     setMessage(r.ok ? `Removed ${b.name}.` : r.error);
                   })
