@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { InviteBanner } from "@/components/invite-banner";
 import { brand } from "@/lib/brand";
 import { CodeLogin, LoginForm } from "./login-form";
 
@@ -14,6 +15,7 @@ export default function LoginPage() {
         <h1 className="text-3xl font-bold">Sign in to {brand.name}</h1>
         <p>{brand.tagline}</p>
       </header>
+      <InviteBanner />
       <LoginForm />
       <CodeLogin />
       {showDemo && (

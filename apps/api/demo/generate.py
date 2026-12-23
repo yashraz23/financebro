@@ -18,6 +18,8 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from money.splits import split_equal
+
 DEFAULT_SEED = 20261221
 HISTORY_DAYS = 90
 PERSONAS = ("maya", "devon", "rosa", "walt")
@@ -37,6 +39,8 @@ class DemoData:
     incomes: list[Row] = field(default_factory=list)
     groups: list[Row] = field(default_factory=list)
     group_members: list[Row] = field(default_factory=list)
+    recurring_expenses: list[Row] = field(default_factory=list)
+    recurring_expense_shares: list[Row] = field(default_factory=list)
     expenses: list[Row] = field(default_factory=list)
     expense_shares: list[Row] = field(default_factory=list)
     transactions: list[Row] = field(default_factory=list)
@@ -369,15 +373,15 @@ class _Builder:
         day: date,
         my_account: str | None,
     ) -> None:
-        """Equal split. Totals are chosen to divide evenly; M1 replaces this with money.splits."""
-        if total % len(members):
-            raise ValueError(f"demo total {total} must divide evenly by {len(members)} members")
+        """Equal split by the money core (largest remainder, ties to the earlier seat). The
+        persona (members[0]) added it."""
         expense_id = self.new_id("expense")
         self.data.expenses.append(
             {
                 "id": expense_id,
                 "group_id": group_id,
                 "created_by": self.user_id,
+                "created_by_member_id": members[0],
                 "payer_member_id": payer,
                 "description": description,
                 "total_minor": total,
@@ -386,8 +390,7 @@ class _Builder:
                 "occurred_on": day,
             }
         )
-        share = total // len(members)
-        for member_id in members:
+        for member_id, share in zip(members, split_equal(total, len(members)), strict=True):
             self.data.expense_shares.append(
                 {
                     "id": self.new_id("share"),
@@ -426,6 +429,7 @@ class _Builder:
                 "id": self.new_id("settlement"),
                 "group_id": group_id,
                 "created_by": self.user_id,
+                "created_by_member_id": to_member,  # the persona records what they received
                 "from_member_id": from_member,
                 "to_member_id": to_member,
                 "amount_minor": amount,
@@ -435,6 +439,45 @@ class _Builder:
             }
         )
         self.txn(my_account, currency, day, amount, "settlement_in", note, "settlement", 20)
+
+    def repeat(
+        self,
+        group_id: str,
+        members: list[str],
+        payer: str,
+        description: str,
+        total: int,
+        currency: str,
+        freq: str,
+        anchor_date: date,
+    ) -> None:
+        """A repeating shared bill, split equally; its dates post when someone opens the group."""
+        repeat_id = self.new_id("repeat")
+        self.data.recurring_expenses.append(
+            {
+                "id": repeat_id,
+                "group_id": group_id,
+                "created_by": self.user_id,
+                "created_by_member_id": members[0],
+                "payer_member_id": payer,
+                "description": description,
+                "total_minor": total,
+                "currency": currency,
+                "split_method": "equal",
+                "freq": freq,
+                "anchor_date": anchor_date,
+            }
+        )
+        for member_id, share in zip(members, split_equal(total, len(members)), strict=True):
+            self.data.recurring_expense_shares.append(
+                {
+                    "id": self.new_id("repeat_share"),
+                    "group_id": group_id,
+                    "recurring_id": repeat_id,
+                    "member_id": member_id,
+                    "amount_minor": share,
+                }
+            )
 
 
 # ---------------------------------------------------------------------------------------------
@@ -542,6 +585,10 @@ def _maya(b: _Builder) -> None:
     )
     b.settlement(
         group_id, priya, me, 1500, usd, a - timedelta(days=15), checking, "Priya paid back internet"
+    )
+    # From this month on, the internet bill repeats on the 3rd (the earlier months were typed in).
+    b.repeat(
+        group_id, members, me, "Internet (Fiberline)", 6000, usd, "monthly", add_months(a, 0, 3)
     )
     _ = sam
 

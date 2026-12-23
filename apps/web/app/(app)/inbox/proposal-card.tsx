@@ -2,7 +2,8 @@
 
 import { useId, useState, useTransition, type FormEvent } from "react";
 import { confirmProposal, discardProposal, type ConfirmInput } from "@/app/(app)/actions";
-import type { Account, InboxProposal, ProposalKind } from "@/lib/api";
+import { createGroupWithGuests } from "@/app/(app)/splits/actions";
+import type { Account, InboxProposal, ProposalKind, SplitMethod, SplitTarget } from "@/lib/api";
 import { formatMinor, minorToInput, parseAmountToMinor } from "@/lib/money";
 import { runAction } from "@/lib/run-action";
 
@@ -42,10 +43,12 @@ function suggestedAccount(p: InboxProposal, accounts: Account[]): string {
 export function ProposalCard({
   proposal: p,
   accounts,
+  groups,
   onDone,
 }: {
   proposal: InboxProposal;
   accounts: Account[];
+  groups: SplitTarget[];
   onDone: (message: string) => void; // shown by the Inbox, so it outlives this card
 }) {
   const id = useId();
@@ -72,6 +75,21 @@ export function ProposalCard({
   const [message, setMessage] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const [busy, start] = useTransition();
+  // Split (SPEC §7.1 step 6) and Split Buddy's suggestion (step 5): only ever pre-filled, never sent
+  // without the user's tap.
+  const suggestion = p.split_suggestion && groups.some((g) => g.id === p.split_suggestion?.group_id) ? p.split_suggestion : null;
+  const [splitOn, setSplitOn] = useState(false);
+  const [splitGroupId, setSplitGroupId] = useState(suggestion?.group_id ?? "");
+  const splitGroup = groups.find((g) => g.id === splitGroupId) ?? null;
+  const splitMembers = splitGroup?.members.filter((m) => m.status !== "left") ?? [];
+  const [splitPeople, setSplitPeople] = useState<Set<string> | null>(
+    suggestion ? new Set(suggestion.participants.map((x) => x.member_id)) : null,
+  );
+  const chosenPeople = splitMembers.filter((m) => (splitPeople ? splitPeople.has(m.id) : true));
+  const [useLastTime, setUseLastTime] = useState(Boolean(suggestion && suggestion.split_method !== "equal"));
+  const [newGroupName, setNewGroupName] = useState("Shared costs");
+  const [newGroupMe, setNewGroupMe] = useState("");
+  const [newGroupNames, setNewGroupNames] = useState("");
 
   if (accounts.length === 0) {
     return (
@@ -88,13 +106,67 @@ export function ProposalCard({
   const unsure = p.unsure_about.filter((f) => f in UNSURE_LABEL);
   const check = (field: string) => unsure.includes(field);
 
+  const canSplit = kind === "purchase" && !pendingHold && !(replaceHold && p.replaces_hold) && !(paysBill && p.pays_bill);
+  const splitting = splitOn && canSplit;
+  const guestNames = newGroupNames.split(",").map((n) => n.trim()).filter(Boolean).slice(0, 10);
+  const splitCount = groups.length === 0 ? guestNames.length + 1 : chosenPeople.length;
+
+  const splitBody = (): ConfirmInput["split"] | string => {
+    if (!splitGroup) return "Pick a group to split with.";
+    if (chosenPeople.length === 0) return "Pick at least one person to split with.";
+    if (useLastTime && suggestion && suggestion.split_method !== "equal") {
+      const weights = new Map(suggestion.participants.map((x) => [x.member_id, x.value]));
+      return {
+        group_id: splitGroup.id,
+        split_method: suggestion.split_method as SplitMethod,
+        participants: chosenPeople.map((m) => ({ member_id: m.id, value: weights.get(m.id) ?? null })),
+      };
+    }
+    return { group_id: splitGroup.id, split_method: "equal", participants: chosenPeople.map((m) => ({ member_id: m.id, value: null })) };
+  };
+
   const onConfirm = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!amount) {
       setMessage(sameCurrency ? "Type the amount first, like 23.40." : `Type what it cost in ${currency}.`);
       return;
     }
-    const input: ConfirmInput = { account_id: accountId, kind, amount_minor: amount, occurred_on: date };
+    if (splitting && groups.length === 0) {
+      if (!newGroupMe.trim() || guestNames.length === 0) {
+        setMessage("Add your name and at least one other name to split with.");
+        return;
+      }
+      start(async () => {
+        const made = await runAction(() =>
+          createGroupWithGuests({ name: newGroupName.trim() || "Shared costs", my_name: newGroupMe.trim(), guests: guestNames }),
+        );
+        if (!made.ok) return setMessage(made.error);
+        const input: ConfirmInput = {
+          account_id: accountId,
+          kind,
+          amount_minor: amount,
+          occurred_on: date,
+          split: {
+            group_id: made.data.id,
+            split_method: "equal",
+            participants: [made.data.my_member_id, ...made.data.guest_ids].map((member_id) => ({ member_id, value: null })),
+          },
+        };
+        if (merchant.trim() !== (p.merchant ?? "")) input.merchant = merchant.trim();
+        const result = await runAction(() => confirmProposal(p.id, input));
+        if (!result.ok) return setMessage(result.error);
+        setDone(true);
+        setMessage(`Added ${shown} and split it in ${newGroupName}.`);
+        onDone(`Added ${shown} and split it in ${newGroupName}. Only your share counts as your spending.`);
+      });
+      return;
+    }
+    const split = splitting ? splitBody() : undefined;
+    if (typeof split === "string") {
+      setMessage(split);
+      return;
+    }
+    const input: ConfirmInput = { account_id: accountId, kind, amount_minor: amount, occurred_on: date, split };
     if (merchant.trim() !== (p.merchant ?? "")) input.merchant = merchant.trim();
     if (replaceHold && p.replaces_hold && kind === "purchase") input.replace_hold_id = p.replaces_hold.id;
     else if (paysBill && p.pays_bill && (kind === "purchase" || kind === "transfer_out")) {
@@ -104,9 +176,12 @@ export function ProposalCard({
     start(async () => {
       const result = await runAction(() => confirmProposal(p.id, input));
       if (result.ok) {
+        const text = split
+          ? `Added ${shown}${merchant ? ` at ${merchant}` : ""} and split it with ${splitGroup?.name}. Only your share counts as your spending.`
+          : `Added ${shown}${merchant ? ` at ${merchant}` : ""}.`;
         setDone(true);
-        setMessage(`Added ${shown}${merchant ? ` at ${merchant}` : ""}.`);
-        onDone(`Added ${shown}${merchant ? ` at ${merchant}` : ""}.`);
+        setMessage(text);
+        onDone(text);
       } else {
         setMessage(result.error);
       }
@@ -256,12 +331,106 @@ export function ProposalCard({
         </label>
       ) : null}
 
+      {canSplit && splitOn ? (
+        <fieldset className="flex flex-col gap-2 rounded-md border-2 border-current/30 p-3" data-testid="split-panel">
+          <legend className="px-1 font-bold">Split it</legend>
+          {groups.length === 0 ? (
+            <>
+              <p className="text-sm">Split with who? This starts a group; you can invite them with a link later.</p>
+              <label className="flex flex-col gap-1">
+                <span className="text-sm font-bold">Group name</span>
+                <input value={newGroupName} onChange={(e) => setNewGroupName(e.target.value)} maxLength={80} className={field} />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-sm font-bold">Your name in the group</span>
+                <input value={newGroupMe} onChange={(e) => setNewGroupMe(e.target.value)} maxLength={60} className={field} />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-sm font-bold">Who else, separated by commas</span>
+                <input value={newGroupNames} onChange={(e) => setNewGroupNames(e.target.value)} placeholder="Sam, Priya" className={field} />
+              </label>
+            </>
+          ) : (
+            <>
+              {suggestion && splitGroupId === suggestion.group_id ? (
+                <p className="text-sm">
+                  Suggested because {suggestion.because.description} was split in {suggestion.group_name} on {suggestion.because.occurred_on}.
+                </p>
+              ) : null}
+              <label className="flex flex-col gap-1">
+                <span className="text-sm font-bold">Group</span>
+                <select
+                  value={splitGroupId}
+                  onChange={(e) => {
+                    setSplitGroupId(e.target.value);
+                    setSplitPeople(null);
+                    setUseLastTime(false);
+                  }}
+                  className={field}
+                >
+                  <option value="">Pick a group</option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>{g.name}</option>
+                  ))}
+                </select>
+              </label>
+              {splitGroup ? (
+                <ul className="flex flex-col gap-1">
+                  {splitMembers.map((m) => (
+                    <li key={m.id}>
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          className="size-5"
+                          checked={chosenPeople.some((c) => c.id === m.id)}
+                          onChange={(e) => {
+                            const next = new Set(chosenPeople.map((c) => c.id));
+                            if (e.target.checked) next.add(m.id);
+                            else next.delete(m.id);
+                            setSplitPeople(next);
+                          }}
+                        />
+                        {m.status === "you" ? "You" : m.display_name}
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {suggestion && suggestion.split_method !== "equal" && splitGroupId === suggestion.group_id ? (
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" className="size-5" checked={useLastTime} onChange={(e) => setUseLastTime(e.target.checked)} />
+                  Split it the same way as last time ({suggestion.split_method}); otherwise equally
+                </label>
+              ) : (
+                <p className="text-sm">Split equally. For other ways, add it from the group page instead.</p>
+              )}
+            </>
+          )}
+          <p className="text-sm">You paid, so the others owe you their share. Only your share counts as your spending.</p>
+        </fieldset>
+      ) : null}
+
       <div className="flex flex-wrap gap-3">
         <button type="submit" disabled={busy} className="rounded-md bg-sign-yellow px-4 py-3 font-bold text-asphalt disabled:opacity-60">
           {busy
             ? "Saving..."
-            : actionLabel(kind, pendingHold, shown, paysBill && p.pays_bill && (kind === "purchase" || kind === "transfer_out") ? p.pays_bill.name : null)}
+            : splitting && shown
+              ? groups.length === 0
+                ? `Start the group and split ${shown}${splitCount > 1 ? ` ${splitCount} ways` : ""}`
+                : `Add ${shown} and split it${splitGroup ? ` with ${splitGroup.name}` : ""}${splitCount > 1 ? ` (${splitCount} ways)` : ""}`
+              : actionLabel(kind, pendingHold, shown, paysBill && p.pays_bill && (kind === "purchase" || kind === "transfer_out") ? p.pays_bill.name : null)}
         </button>
+        {canSplit ? (
+          <button
+            type="button"
+            onClick={() => setSplitOn(!splitOn)}
+            aria-expanded={splitOn}
+            disabled={busy}
+            className="rounded-md border-2 border-current px-4 py-3 font-bold disabled:opacity-60"
+          >
+            {splitOn ? "Don't split" : suggestion ? `Split with ${suggestion.group_name}` : "Split"}
+          </button>
+        ) : null}
         <button type="button" onClick={onDiscard} disabled={busy} className="rounded-md border-2 border-current/40 px-4 py-3 font-bold disabled:opacity-60">
           Discard
         </button>

@@ -2,6 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { readInvite } from "@/lib/invite-stash";
+import { nextFromLocation } from "@/lib/safe-next";
 import { createClient } from "@/lib/supabase/client";
 
 type Mode = "sign-in" | "sign-up";
@@ -29,7 +31,7 @@ export function LoginForm() {
           setError("That email and password don't match an account, or the email isn't confirmed yet.");
           return;
         }
-        router.replace("/");
+        router.replace(nextFromLocation() ?? "/");
         router.refresh();
       } else {
         const { error: signUpError } = await supabase.auth.signUp({
@@ -42,7 +44,8 @@ export function LoginForm() {
           return;
         }
         setNotice(
-          "Check your email for a confirmation link. Running locally? Open the Mailpit inbox at http://127.0.0.1:54324.",
+          "Check your email for a confirmation link. Running locally? Open the Mailpit inbox at http://127.0.0.1:54324." +
+            (readInvite() ? " Open it in this browser and you'll come back to your invite." : ""),
         );
       }
     } catch {
@@ -146,7 +149,7 @@ export function CodeLogin() {
         setMessage("That code didn't work. Check it, or ask for a new one.");
         return;
       }
-      router.replace("/");
+      router.replace(nextFromLocation() ?? "/");
       router.refresh();
     } catch {
       setMessage("We couldn't reach the sign-in service. Try again in a moment.");
