@@ -8,6 +8,7 @@ import re
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import date
 
 import httpx
 import pytest
@@ -36,6 +37,11 @@ class User:
     upload_id: str
     proposal_id: str
     hold_id: str
+    group_id: str
+    member_id: str
+    expense_id: str
+    settlement_id: str
+    repeat_id: str
 
 
 def _admin_headers() -> dict[str, str]:
@@ -106,6 +112,65 @@ def _make_user(label: str) -> User:
             ),
             {"u": user_id, "a": account_id},
         ).scalar_one()
+        # A group of their own: the owner seat, a guest, an expense, a payment and a repeat.
+        group_id = conn.execute(
+            text("insert into public.groups (created_by, name) values (:u, :n) returning id"),
+            {"u": user_id, "n": f"{label} group"},
+        ).scalar_one()
+        owner_seat = conn.execute(
+            text(
+                "insert into public.group_members (group_id, user_id, display_name, position,"
+                " role) values (:g, :u, 'Me', 0, 'owner') returning id"
+            ),
+            {"g": group_id, "u": user_id},
+        ).scalar_one()
+        guest_seat = conn.execute(
+            text(
+                "insert into public.group_members (group_id, display_name, position)"
+                " values (:g, 'Guest', 1) returning id"
+            ),
+            {"g": group_id},
+        ).scalar_one()
+        expense_id = conn.execute(
+            text(
+                "insert into public.expenses (group_id, created_by, payer_member_id, description,"
+                " total_minor, currency, split_method, occurred_on)"
+                " values (:g, :u, :p, 'Dinner', 2000, 'USD', 'equal', current_date) returning id"
+            ),
+            {"g": group_id, "u": user_id, "p": owner_seat},
+        ).scalar_one()
+        repeat_id = conn.execute(
+            text(
+                "insert into public.recurring_expenses (group_id, created_by, payer_member_id,"
+                " description, total_minor, currency, split_method, freq, anchor_date)"
+                " values (:g, :u, :p, 'Rent', 2000, 'USD', 'equal', 'monthly',"
+                " current_date + 3) returning id"
+            ),
+            {"g": group_id, "u": user_id, "p": owner_seat},
+        ).scalar_one()
+        for seat in (owner_seat, guest_seat):
+            conn.execute(
+                text(
+                    "insert into public.expense_shares (group_id, expense_id, member_id,"
+                    " amount_minor) values (:g, :e, :m, 1000)"
+                ),
+                {"g": group_id, "e": expense_id, "m": seat},
+            )
+            conn.execute(
+                text(
+                    "insert into public.recurring_expense_shares (group_id, recurring_id,"
+                    " member_id, amount_minor) values (:g, :r, :m, 1000)"
+                ),
+                {"g": group_id, "r": repeat_id, "m": seat},
+            )
+        settlement_id = conn.execute(
+            text(
+                "insert into public.settlements (group_id, created_by, from_member_id,"
+                " to_member_id, amount_minor, currency, occurred_on)"
+                " values (:g, :u, :f, :t, 500, 'USD', current_date) returning id"
+            ),
+            {"g": group_id, "u": user_id, "f": guest_seat, "t": owner_seat},
+        ).scalar_one()
     token = httpx.post(
         f"{s.supabase_url}/auth/v1/token?grant_type=password",
         headers={"apikey": s.supabase_secret_key},
@@ -122,6 +187,11 @@ def _make_user(label: str) -> User:
         str(upload_id),
         str(proposal_id),
         str(hold_id),
+        str(group_id),
+        str(guest_seat),
+        str(expense_id),
+        str(settlement_id),
+        str(repeat_id),
     )
 
 
@@ -169,6 +239,21 @@ OTHER_USERS_ID: dict[str, Callable[[User], str]] = {
     "upload_id": lambda u: u.upload_id,
     "proposal_id": lambda u: u.proposal_id,
     "transaction_id": lambda u: u.hold_id,
+    "group_id": lambda u: u.group_id,
+    "member_id": lambda u: u.member_id,
+    "expense_id": lambda u: u.expense_id,
+    "settlement_id": lambda u: u.settlement_id,
+    "repeat_id": lambda u: u.repeat_id,
+}
+
+_TODAY = date.today().isoformat()
+_EXPENSE: dict[str, object] = {
+    "description": "x",
+    "total_minor": 100,
+    "currency": "USD",
+    "payer_member_id": str(uuid.uuid4()),
+    "participants": [{"member_id": str(uuid.uuid4())}],
+    "occurred_on": _TODAY,
 }
 
 # A valid body for every id route that takes one, so the test proves 404 (not just a 422).
@@ -177,6 +262,19 @@ SAMPLE_BODIES: dict[tuple[str, str], dict[str, object]] = {
     ("POST", "/accounts/{account_id}/balance"): {"amount_minor": 1},
     ("POST", "/proposals/{proposal_id}/confirm"): {"account_id": str(uuid.uuid4())},
     ("POST", "/holds/{transaction_id}"): {"went_through": True},
+    ("PATCH", "/groups/{group_id}"): {"name": "x"},
+    ("POST", "/groups/{group_id}/members"): {"display_name": "x"},
+    ("PATCH", "/groups/{group_id}/members/{member_id}"): {"display_name": "x"},
+    ("POST", "/groups/{group_id}/expenses"): _EXPENSE,
+    ("PATCH", "/expenses/{expense_id}"): _EXPENSE,
+    ("POST", "/groups/{group_id}/settlements"): {
+        "from_member_id": str(uuid.uuid4()),
+        "to_member_id": str(uuid.uuid4()),
+        "amount_minor": 100,
+        "currency": "USD",
+        "occurred_on": _TODAY,
+    },
+    ("POST", "/groups/{group_id}/repeats"): {**_EXPENSE, "freq": "monthly"},
 }
 
 

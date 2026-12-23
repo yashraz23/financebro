@@ -24,6 +24,7 @@ from pipelines.inbox.interpret import CATEGORIES
 from pipelines.inbox.reader import get_reader
 from routes.entries import MAX_MINOR, SafeText, SpentDate
 from services import inbox as service
+from services.splits import Participant
 
 router = APIRouter(tags=["inbox"])
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp"}
@@ -123,6 +124,17 @@ def discard_upload(upload_id: UUID, db: UserDb) -> dict[str, Any]:
         raise _refuse(error) from None
 
 
+class SplitParticipant(BaseModel):
+    member_id: UUID
+    value: int | None = Field(default=None, ge=0, le=MAX_MINOR)
+
+
+class SplitIn(BaseModel):
+    group_id: UUID
+    split_method: Literal["equal", "exact", "percent", "shares"] = "equal"
+    participants: list[SplitParticipant] = Field(min_length=1, max_length=50)
+
+
 class Confirm(BaseModel):
     account_id: UUID
     kind: Literal["purchase", "refund", "transfer_in", "transfer_out"] | None = None
@@ -133,6 +145,7 @@ class Confirm(BaseModel):
     replace_hold_id: UUID | None = None
     pays_bill_id: UUID | None = None  # this payment pays that bill...
     pays_bill_due_on: date | None = None  # ...for the due date the card showed
+    split: SplitIn | None = None  # also add it to a group, split (purchases only)
 
 
 @router.post("/proposals/{proposal_id}/confirm")
@@ -149,6 +162,15 @@ def confirm(proposal_id: UUID, body: Confirm, db: UserDb) -> dict[str, Any]:
         pays_bill_due_on=body.pays_bill_due_on,
         # Sent but empty means the user cleared it: store nothing, not the reader's text.
         merchant_set="merchant" in body.model_fields_set,
+        split=(
+            service.SplitRequest(
+                group_id=body.split.group_id,
+                split_method=body.split.split_method,
+                participants=[Participant(p.member_id, p.value) for p in body.split.participants],
+            )
+            if body.split is not None
+            else None
+        ),
     )
     try:
         return service.confirm(db, proposal_id, edits)

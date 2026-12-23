@@ -391,13 +391,23 @@ def load_inputs(db: Session, now: datetime) -> RunwayInputs:
     tz = _zone(profile["time_zone"])
     history_start = first.astimezone(tz).date() if first else None
 
+    # For each of the user's purchases linked to a shared expense, their share of it (0 if they
+    # paid for others only). Only a live expense in the purchase's own currency, with the
+    # matching sign, counts this way; anything else counts in full (D-018).
     my_shares = {
-        str(r["expense_id"]): r["amount_minor"]
+        str(r["expense_id"]): r["share"]
         for r in db.execute(
             text(
-                "select s.expense_id, s.amount_minor from public.expense_shares s"
-                " join public.group_members m on m.id = s.member_id"
-                " where m.user_id = (select auth.uid())"
+                "select t.expense_id, coalesce(s.amount_minor, 0) as share"
+                " from public.transactions t"
+                " join public.expenses e on e.id = t.expense_id and e.deleted_at is null"
+                " and e.currency = t.currency"
+                " and ((t.kind = 'purchase' and e.total_minor > 0)"
+                " or (t.kind = 'refund' and e.total_minor < 0))"
+                " left join public.group_members m"
+                " on m.group_id = e.group_id and m.user_id = (select auth.uid())"
+                " left join public.expense_shares s on s.expense_id = e.id and s.member_id = m.id"
+                " where t.expense_id is not null"
             )
         ).mappings()
     }

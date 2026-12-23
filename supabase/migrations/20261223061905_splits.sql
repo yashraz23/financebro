@@ -753,8 +753,8 @@ $$;
 
 -- What someone holding a live link may see before joining: names only, nothing with money.
 create function public.invite_preview(p_token_hash bytea)
-returns table (group_name text, seat_name text, inviter_name text, member_count integer,
-               expires_at timestamptz, state text)
+returns table (group_id uuid, group_name text, seat_name text, inviter_name text,
+               member_count integer, expires_at timestamptz, state text)
 language plpgsql
 stable
 security definer
@@ -772,6 +772,7 @@ begin
   end if;
   if public.is_group_member(inv.group_id) then
     state := 'member';
+    group_id := inv.group_id;  -- they can open it already
   elsif inv.revoked_at is not null or inv.used_at is not null or inv.expires_at <= now() then
     state := 'gone';
     return next;  -- no names for a dead link

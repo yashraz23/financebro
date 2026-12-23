@@ -137,8 +137,8 @@ reset role;
 set local role authenticated;
 select public._login('b2222222-2222-4222-8222-222222222222');
 select results_eq(
-  $$ select group_name, seat_name, inviter_name, member_count, state from public.invite_preview(sha256('tok-b'::bytea)) $$,
-  $$ values ('Flat'::text, 'Bea'::text, 'A'::text, 4, 'ok'::text) $$,
+  $$ select group_id, group_name, seat_name, inviter_name, member_count, state from public.invite_preview(sha256('tok-b'::bytea)) $$,
+  $$ values (null::uuid, 'Flat'::text, 'Bea'::text, 'A'::text, 4, 'ok'::text) $$,
   'a live link shows the group, the seat and who sent it, and nothing with money'
 );
 select is(public.claim_invite(sha256('tok-b'::bytea)), (select v from _ids where k = 'g'),
@@ -149,8 +149,9 @@ select throws_ok(
   $$ select public.claim_invite(sha256('tok-b'::bytea)) $$, 'SP409', null,
   'someone already in the group cannot claim again'
 );
-select is((select state from public.invite_preview(sha256('tok-b'::bytea))), 'member',
-  'the preview tells a member they are already in');
+select results_eq($$ select state, group_id from public.invite_preview(sha256('tok-b'::bytea)) $$,
+  $$ values ('member'::text, (select v from _ids where k = 'g')) $$,
+  'the preview tells a member they are already in, and which group to open');
 select is((select count(*)::int from public.group_invites), 0, 'a member who is not an owner sees no invites');
 select lives_ok(
   $$ select public.rename_my_seat((select v from _ids where k = 'g'), 'Bea K') $$,
