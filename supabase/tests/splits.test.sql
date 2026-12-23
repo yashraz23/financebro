@@ -308,6 +308,8 @@ select lives_ok(
      values ('bb000000-0000-4000-8000-0000000000b1', -3000, 'USD', 'purchase', now(), 'manual', (select v from _ids where k = 'taxi')) $$,
   'B links their purchase'
 );
+select is(public.expense_linked_by_others((select v from _ids where k = 'dinner')), false,
+  'a member who can''t edit an expense learns nothing about anyone''s own spending');
 select throws_ok(
   $$ insert into public.settlements (group_id, from_member_id, to_member_id, amount_minor, currency, occurred_on)
      values ((select v from _ids where k = 'g'), (select v from _ids where k = 'seat_g'), (select v from _ids where k = 'seat_h'), 500, 'USD', current_date) $$,
@@ -416,13 +418,13 @@ select results_eq(
 select is(public.post_recurring_expense((select v from _ids where k = 'rep'), current_date - 40), 'not_due',
   'a date posts once');
 select throws_ok(
-  $$ select public.stop_repeat((select v from _ids where k = 'rep')) $$, 'SP403', null,
+  $$ select public.stop_repeat((select v from _ids where k = 'rep'), current_date) $$, 'SP403', null,
   'a member who did not add a repeat cannot stop it'
 );
 reset role;
 set local role authenticated;
 select public._login('a1111111-1111-4111-8111-111111111111');
-select lives_ok($$ select public.stop_repeat((select v from _ids where k = 'rep')) $$, 'whoever added it can stop it');
+select lives_ok($$ select public.stop_repeat((select v from _ids where k = 'rep'), current_date) $$, 'whoever added it can stop it');
 select throws_ok(
   $$ update public.recurring_expenses set ended_at = null $$, '42501', null, 'stopping is final'
 );
@@ -434,6 +436,9 @@ select ok(public.is_repeat_date('monthly', '2027-01-31', '2027-03-31'), 'and bac
 select ok(not public.is_repeat_date('monthly', '2027-01-31', '2026-12-31'), 'never before the first date');
 select ok(public.is_repeat_date('biweekly', '2027-01-01', '2027-01-15') and not public.is_repeat_date('biweekly', '2027-01-01', '2027-01-08'),
   'every 2 weeks means 14 days apart');
+
+select ok(not has_function_privilege('authenticated', 'public.group_has_other_logins(uuid)', 'EXECUTE'),
+  'signed-in users can''t ask about logins in a group they may not be in');
 
 -- ===== Column privileges: what the API can't set =====
 reset role;
@@ -516,6 +521,53 @@ select results_eq(
 );
 select is((select expense_id from public.transactions where account_id = 'ab000000-0000-4000-8000-0000000000a1'), null,
   'the owner''s own purchase stays, unlinked');
+
+-- ===== A removed owner's links stop working; leaving stops repeats they're in =====
+reset role;
+insert into auth.users (id, email, raw_app_meta_data, raw_user_meta_data) values
+  ('e5555555-5555-4555-8555-555555555555', 'e@splits.test', '{}', '{}'),
+  ('f6666666-6666-4666-8666-666666666666', 'f@splits.test', '{}', '{}');
+set local role authenticated;
+select public._login('e5555555-5555-4555-8555-555555555555');
+insert into _ids select 'g3', public.create_group('Club', 'other', 'Eve');
+insert into _ids select 'seat_f', public.add_guest((select v from _ids where k = 'g3'), 'Fay');
+insert into _ids select 'seat_spare', public.add_guest((select v from _ids where k = 'g3'), 'Spare');
+select isnt(public.issue_invite((select v from _ids where k = 'seat_f'), sha256('tok-f'::bytea)), null, 'Eve invites Fay');
+reset role;
+set local role authenticated;
+select public._login('f6666666-6666-4666-8666-666666666666');
+select is(public.claim_invite(sha256('tok-f'::bytea)), (select v from _ids where k = 'g3'), 'Fay joins');
+reset role;
+set local role authenticated;
+select public._login('e5555555-5555-4555-8555-555555555555');
+select lives_ok($$ select public.set_member_role((select v from _ids where k = 'seat_f'), 'owner') $$, 'Eve makes Fay an owner');
+select isnt(public.issue_invite((select v from _ids where k = 'seat_spare'), sha256('tok-spare'::bytea)), null,
+  'Eve makes a link for the spare seat');
+select public._run(
+  'with x as (insert into public.recurring_expenses (group_id, payer_member_id, description, total_minor, currency, split_method, freq, anchor_date)
+     values ((select v from _ids where k = ''g3''), public.my_seat((select v from _ids where k = ''g3'')), ''Gym'', 4000, ''USD'', ''equal'', ''weekly'', current_date + 1) returning id)
+   insert into _ids select ''rep3'', id from x',
+  'insert into public.recurring_expense_shares (group_id, recurring_id, member_id, amount_minor)
+   select (select v from _ids where k = ''g3''), (select v from _ids where k = ''rep3''), m.id, 2000
+   from public.group_members m where m.group_id = (select v from _ids where k = ''g3'') and m.display_name in (''Eve'', ''Fay'')');
+reset role;
+set local role authenticated;
+select public._login('f6666666-6666-4666-8666-666666666666');
+select lives_ok($$ select public.remove_member((select id from public.group_members where display_name = 'Eve' and group_id = (select v from _ids where k = 'g3'))) $$,
+  'Fay (an owner) removes Eve');
+select is((select ended_on from public.recurring_expenses where id = (select v from _ids where k = 'rep3')), current_date,
+  'a repeat the removed person was in stops, so nobody keeps being charged for it');
+select is((select snapshot ->> 'reason' from public.group_activity where recurring_id = (select v from _ids where k = 'rep3') and action = 'repeat_stopped'),
+  'member_left', 'the history says why it stopped');
+reset role;
+set local role authenticated;
+select public._login('e5555555-5555-4555-8555-555555555555');
+select is((select state from public.invite_preview(sha256('tok-spare'::bytea))), 'gone',
+  'a link made by someone who is no longer an owner shows as no longer working');
+select throws_ok(
+  $$ select public.claim_invite(sha256('tok-spare'::bytea)) $$, 'SP410', null,
+  'a removed owner cannot use a link they made to get back in'
+);
 
 -- ===== Account deletion keeps every group owned, or removes groups nobody can reach =====
 reset role;

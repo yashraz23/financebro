@@ -108,13 +108,22 @@ export function ProposalCard({
 
   const canSplit = kind === "purchase" && !pendingHold && !(replaceHold && p.replaces_hold) && !(paysBill && p.pays_bill);
   const splitting = splitOn && canSplit;
-  const guestNames = newGroupNames.split(",").map((n) => n.trim()).filter(Boolean).slice(0, 10);
+  const guestNames = newGroupNames.split(",").map((n) => n.trim()).filter(Boolean);
+  // "Same way as last time" only fits the same people: weights stop adding up once someone is
+  // left out, so then it's split equally (and the card says so).
+  const lastTimePeople = new Set(suggestion?.participants.map((x) => x.member_id) ?? []);
+  const sameAsLastTime =
+    suggestion !== null &&
+    splitGroupId === suggestion.group_id &&
+    suggestion.split_method !== "equal" &&
+    chosenPeople.length === lastTimePeople.size &&
+    chosenPeople.every((m) => lastTimePeople.has(m.id));
   const splitCount = groups.length === 0 ? guestNames.length + 1 : chosenPeople.length;
 
   const splitBody = (): ConfirmInput["split"] | string => {
     if (!splitGroup) return "Pick a group to split with.";
     if (chosenPeople.length === 0) return "Pick at least one person to split with.";
-    if (useLastTime && suggestion && suggestion.split_method !== "equal") {
+    if (useLastTime && sameAsLastTime && suggestion) {
       const weights = new Map(suggestion.participants.map((x) => [x.member_id, x.value]));
       return {
         group_id: splitGroup.id,
@@ -134,6 +143,10 @@ export function ProposalCard({
     if (splitting && groups.length === 0) {
       if (!newGroupMe.trim() || guestNames.length === 0) {
         setMessage("Add your name and at least one other name to split with.");
+        return;
+      }
+      if (newGroupMe.trim().length > 60 || guestNames.some((n) => n.length > 60) || guestNames.length > 20) {
+        setMessage("Names can be up to 60 characters each, for up to 20 people.");
         return;
       }
       start(async () => {
@@ -343,7 +356,7 @@ export function ProposalCard({
               </label>
               <label className="flex flex-col gap-1">
                 <span className="text-sm font-bold">Your name in the group</span>
-                <input value={newGroupMe} onChange={(e) => setNewGroupMe(e.target.value)} maxLength={60} className={field} />
+                <input value={newGroupMe} onChange={(e) => setNewGroupMe(e.target.value)} maxLength={60} required className={field} />
               </label>
               <label className="flex flex-col gap-1">
                 <span className="text-sm font-bold">Who else, separated by commas</span>
@@ -396,13 +409,15 @@ export function ProposalCard({
                   ))}
                 </ul>
               ) : null}
-              {suggestion && suggestion.split_method !== "equal" && splitGroupId === suggestion.group_id ? (
+              {sameAsLastTime && suggestion ? (
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" className="size-5" checked={useLastTime} onChange={(e) => setUseLastTime(e.target.checked)} />
                   Split it the same way as last time ({suggestion.split_method}); otherwise equally
                 </label>
               ) : (
-                <p className="text-sm">Split equally. For other ways, add it from the group page instead.</p>
+                <p className="text-sm">
+                  Split equally{suggestion && suggestion.split_method !== "equal" && splitGroupId === suggestion.group_id ? " (the people changed since last time)" : ""}. For other ways, add it from the group page instead.
+                </p>
               )}
             </>
           )}

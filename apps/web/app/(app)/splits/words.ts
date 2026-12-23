@@ -2,11 +2,12 @@
 import type { GroupKind } from "@/lib/api";
 import { formatMinor } from "@/lib/money";
 
-/** A user's own net: "You're owed $30.00" / "You owe $30.00" / "Settled up". */
-export function myBalanceWords(net: number, currency: string): string {
+/** A user's own net: "You're owed $30.00" / "You owe $30.00" / "Settled up". With Simplify off a
+ * net of 0 can still leave payments to make ("open"), so that is never called settled. */
+export function myBalanceWords(net: number, currency: string, open = false): string {
   if (net > 0) return `You're owed ${formatMinor(net, currency)}`;
   if (net < 0) return `You owe ${formatMinor(-net, currency)}`;
-  return `Settled up in ${currency}`;
+  return open ? `Even overall in ${currency}, with payments still open` : `Settled up in ${currency}`;
 }
 
 /** Anyone's net, neutral: "gets back $30.00" / "owes $30.00" / "settled up". */

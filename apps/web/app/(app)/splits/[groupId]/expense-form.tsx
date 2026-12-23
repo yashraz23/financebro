@@ -10,7 +10,8 @@ import { FREQ_LABEL, METHOD_LABEL } from "../words";
 
 type Repeat = "never" | "weekly" | "biweekly" | "monthly";
 const field = "rounded-md border border-current/40 bg-card px-3 py-2 text-base";
-const SPENDING_TYPES = new Set(["checking", "cash", "credit_card", "savings"]);
+// The accounts whose purchases count as everyday spending (money.ledger SPEND_ACCOUNT_TYPES).
+const SPENDING_TYPES = new Set(["checking", "cash", "credit_card"]);
 
 function todayLocal(): string {
   return new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD in the user's own time zone
@@ -37,7 +38,11 @@ export function ExpenseForm({
 }) {
   const editing = expense !== undefined;
   const me = group.my_member_id;
-  const active = group.members.filter((m) => m.status !== "left" || expense?.shares.some((s) => s.member_id === m.id));
+  // People who left are offered only where an expense being changed still has them (as payer or
+  // in the split), so the form never shows someone else in their place.
+  const active = group.members.filter(
+    (m) => m.status !== "left" || m.id === expense?.payer_member_id || expense?.shares.some((s) => s.member_id === m.id),
+  );
   const [description, setDescription] = useState(expense?.description ?? "");
   const [currency, setCurrency] = useState(expense?.currency ?? group.default_currency ?? "");
   const [amountText, setAmountText] = useState(expense ? minorToInput(Math.abs(expense.total_minor), expense.currency) : "");
@@ -204,7 +209,9 @@ export function ExpenseForm({
           <span className="font-bold">Paid by</span>
           <select value={payer} onChange={(e) => setPayer(e.target.value)} className={field}>
             {active.map((m) => (
-              <option key={m.id} value={m.id}>{m.status === "you" ? `You (${m.display_name})` : m.display_name}</option>
+              <option key={m.id} value={m.id}>
+                {m.status === "you" ? `You (${m.display_name})` : m.status === "left" ? `${m.display_name} (left)` : m.display_name}
+              </option>
             ))}
           </select>
         </label>

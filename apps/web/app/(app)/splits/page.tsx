@@ -102,7 +102,7 @@ async function SplitsSection() {
                 ) : (
                   g.my_balances.map((b) => (
                     <span key={b.currency}>
-                      <Amounts text={myBalanceWords(b.net_minor, b.currency)} />
+                      <Amounts text={myBalanceWords(b.net_minor, b.currency, b.open)} />
                     </span>
                   ))
                 )}

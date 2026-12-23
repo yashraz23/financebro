@@ -333,6 +333,7 @@ def inbox(db: Session) -> dict[str, Any]:
     past_splits = (
         splits.recent_splits(db, today - timedelta(days=SPLIT_BUDDY_DAYS)) if split_groups else []
     )
+    active_seats = {m["id"] for g in split_groups for m in g["members"] if m["status"] != "left"}
     proposals = (
         db.execute(
             text(
@@ -476,7 +477,7 @@ def inbox(db: Session) -> dict[str, Any]:
                     }
         suggestion = None
         if pay["kind"] == "purchase" and not pay.get("pending"):
-            suggestion = split_buddy(past_splits, pay.get("merchant"))
+            suggestion = split_buddy(past_splits, pay.get("merchant"), active_seats)
         by_upload.setdefault(str(p["upload_id"]), []).append(
             {
                 "id": str(p["id"]),
@@ -535,7 +536,9 @@ def inbox(db: Session) -> dict[str, Any]:
     }
 
 
-def split_buddy(past: list[splits.PastSplit], merchant: str | None) -> dict[str, Any] | None:
+def split_buddy(
+    past: list[splits.PastSplit], merchant: str | None, active_seats: set[str] | None = None
+) -> dict[str, Any] | None:
     """SPEC §7.1 step 5, as a lookup (D-018): if the same merchant was split in exactly one of the
     user's groups lately, suggest that group with the same people and method. Two groups, or none,
     means no suggestion (rule 8: don't guess)."""
@@ -545,15 +548,25 @@ def split_buddy(past: list[splits.PastSplit], merchant: str | None) -> dict[str,
     if not matches or len({m.group_id for m in matches}) != 1:
         return None
     latest = matches[0]  # newest first
-    # Exact amounts belonged to that total; the same people split equally fits a new one.
-    method = "equal" if latest.split_method == "exact" else latest.split_method
+    people = [
+        (member_id, weight)
+        for member_id, weight in latest.shares
+        if active_seats is None or member_id in active_seats
+    ]
+    if not people:
+        return None
+    # Exact amounts belonged to that total, and weights no longer add up once someone has left:
+    # then the same people split equally fits a new one.
+    method = latest.split_method
+    if method == "exact" or len(people) != len(latest.shares):
+        method = "equal"
     return {
         "group_id": latest.group_id,
         "group_name": latest.group_name,
         "split_method": method,
         "participants": [
             {"member_id": member_id, "value": weight if method != "equal" else None}
-            for member_id, weight in latest.shares
+            for member_id, weight in people
         ],
         "because": {
             "description": latest.description,

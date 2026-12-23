@@ -56,6 +56,12 @@ test("two people on two phones share an expense and agree on the balance", async
     const link = await a.getByTestId("invite-link").inputValue();
     expect(link).toMatch(/\/join#[A-Za-z0-9_-]{43}$/);
     await shot(a, "m4-invite");
+    // Ana opening her own link is told she's already in (the link still works for Bea).
+    const own = await phoneA.newPage();
+    await own.goto(link);
+    await expect(own.getByRole("heading", { name: "You're already in Flat 4B" })).toBeVisible();
+    await own.close();
+    await a.bringToFront();
 
     // Bea opens the link signed out, signs in, says she's 18+, and joins as Bea.
     await b.bringToFront();
@@ -157,6 +163,14 @@ test("$100 split three ways gives the extra cent to the first person", async ({ 
   await page.getByText("Who owes what").click();
   await expect(page.getByTestId("expenses")).toContainText("You: $33.34");
   await shot(page, "m4-three-ways");
+  // Deleting asks first, for everyone in the group.
+  await page.getByRole("button", { name: "Delete Cabin" }).click();
+  await expect(page.getByRole("group", { name: "Confirm deleting Cabin" })).toContainText("for everyone in the group");
+  await page.getByRole("button", { name: "Keep it" }).click();
+  await expect(page.getByTestId("expenses")).toContainText("Cabin");
+  await page.getByRole("button", { name: "Delete Cabin" }).click();
+  await page.getByRole("button", { name: "Delete Cabin for good" }).click();
+  await expect(myBalance(page)).toContainText("Nothing added yet");
   await noSidewaysScroll(page);
 });
 

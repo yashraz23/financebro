@@ -483,3 +483,41 @@ independent oracle-test writer for the new money function); 31 findings, all tak
   up, dispute, edit and history. The real two-phone check needs the deployed app, and a second
   person needs a real email provider to confirm their account (or a pre-confirmed account; see
   docs/DEPLOY.md).
+- **Fixes from the end-of-M4 review** (a live prober against the running stack, then spec, RLS and
+  money reviewers; each finding checked by a verifier that tried to refute it; 21 confirmed or
+  partly confirmed, all fixed or recorded here):
+  - Two owners stepping each other down at the same moment could leave a group with no owner
+    (reproduced 8 times in 10). Roles now change only through `set_member_role`, which takes the
+    group lock like every other membership change.
+  - A removed owner's open invite links still worked, so they could let themselves back in. A
+    link now works only while whoever made it is still an owner (`invite_from_owner`).
+  - With Simplify off, someone even overall but still owing in a pair was told "Settled up".
+    "Settled" now means nobody pays anybody in the view; the page says "Even overall, with
+    payments still open" and the group list carries an `open` flag. A cycle where everyone is
+    even says Simplify would clear it. The toggle no longer claims "fewer payments" (greedy
+    simplifying can make more).
+  - An owner editing an expense the payer has in their own spending could change its total or
+    payer and leave that purchase stale. Only the payer changes money on such an expense now
+    (`expense_linked_by_others`, answered only for whoever may edit), and the Runway counts a
+    linked purchase as a share only while the user is still the payer.
+  - Repeats: stopping uses the stopper's own date (`ended_on`; dates from it on don't post), so a
+    bill stopped in the evening west of UTC doesn't post next morning; leaving or being removed
+    stops every repeat the seat is in, with a history row saying why.
+  - The join page kept the invite only for final answers (an invalid, used or expired link, or
+    already a member); a waking API or a dropped connection now offers "Try again". It showed
+    "isn't complete" instead of "already in" or "can't be used"; fixed. "This invite isn't for
+    me: forget it" clears an invite left on a shared device.
+  - Starting a group from the Inbox is one request (`POST /groups` takes guests), so a bad name
+    leaves no stray group. Split Buddy leaves out seats whose person left and then splits
+    equally; the card offers "same way as last time" only for the same people.
+  - Deleting an expense or a payment asks first. The edit form shows a payer who left as
+    "(left)" instead of someone else. "Also add it to your spending" no longer offers savings
+    (savings never count as spending).
+  - A shares weight is capped at 1,000,000 (it overflowed the column), integer overflow maps to
+    422, and text fields refuse lone UTF-16 surrogates (both were 500s).
+  - `group_has_other_logins` is no longer callable by signed-in users (it answered for any group).
+  - Known limit, recorded rather than changed: confirming the email in a different browser lands
+    on the Runway; the sign-up notice says to open it in the same browser, and opening the invite
+    link again always works.
+  - The share-sheet e2e test was flaky before M4 (2 in 5 on main's layout): the worker's takeover
+    can miss a page still loading. The test now reloads once, as a phone's next visit would be.

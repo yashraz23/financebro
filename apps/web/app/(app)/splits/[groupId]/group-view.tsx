@@ -77,7 +77,15 @@ export function GroupView({ group, accounts }: { group: Group; accounts: Account
             return (
               <div key={b.currency} className="flex flex-col gap-1">
                 <p className="text-lg font-bold">
-                  <Amounts text={b.settled ? `All settled up in ${b.currency}` : myBalanceWords(mine, b.currency)} />
+                  <Amounts
+                    text={
+                      b.settled
+                        ? `All settled up in ${b.currency}`
+                        : mine === 0 && myDebts.length === 0
+                          ? `You're settled up in ${b.currency}`
+                          : myBalanceWords(mine, b.currency, myDebts.length > 0)
+                    }
+                  />
                 </p>
                 <ul className="text-sm">
                   {myDebts.map((d) => (
@@ -157,6 +165,11 @@ export function GroupView({ group, accounts }: { group: Group; accounts: Account
                   </li>
                 ))}
               </ul>
+              {b.even && !b.settled && (
+                <p className="mt-2 text-sm">
+                  Everyone is even overall. Simplify debts (in the group settings) would clear these payments.
+                </p>
+              )}
               {b.debts.length > 0 && (
                 <>
                   <h3 className="mt-2 text-sm font-bold">{group.simplify_debts ? "Simplified payments" : "Who pays whom"}</h3>
@@ -254,7 +267,7 @@ export function GroupView({ group, accounts }: { group: Group; accounts: Account
 
       <section aria-labelledby="settings" className="flex flex-col gap-3 rounded-md bg-card p-4">
         <h2 id="settings" className="text-lg font-bold">Group settings</h2>
-        {group.is_owner && group.members.length >= 3 && (
+        {group.is_owner && (group.members.length >= 3 || group.simplify_debts) && (
           <label className="flex items-start gap-2">
             <input
               type="checkbox"
@@ -269,7 +282,8 @@ export function GroupView({ group, accounts }: { group: Group; accounts: Account
               }
             />
             <span>
-              <span className="font-bold">Simplify debts:</span> fewer payments, same totals. Everyone still ends up even.
+              <span className="font-bold">Simplify debts:</span> match the biggest debts first. Everyone still ends up
+              even; who pays whom may change.
             </span>
           </label>
         )}
@@ -310,6 +324,7 @@ function ExpenseRow({
 }) {
   const effect = e.my_effect_minor;
   const total = formatMinor(Math.abs(e.total_minor), e.currency);
+  const [confirming, setConfirming] = useState(false);
   return (
     <li className="flex flex-col gap-1 rounded-md bg-card px-4 py-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -340,10 +355,21 @@ function ExpenseRow({
         </ul>
         {e.added_by_member_id && <p>Added by {names[e.added_by_member_id] ?? "a former member"}</p>}
       </details>
-      {e.can_edit && (
+      {e.can_edit && !confirming && (
         <div className="flex gap-3">
           <button type="button" className={linkButton} disabled={pending} onClick={onEdit}>Change {e.description}</button>
-          <button type="button" className={linkButton} disabled={pending} onClick={onDelete}>Delete {e.description}</button>
+          <button type="button" className={linkButton} disabled={pending} onClick={() => setConfirming(true)}>Delete {e.description}</button>
+        </div>
+      )}
+      {confirming && (
+        <div className="flex flex-col gap-2 rounded-md border-2 border-current p-3" role="group" aria-label={`Confirm deleting ${e.description}`}>
+          <p>Delete {e.description} ({total}) for everyone in the group? It can&apos;t be undone; it stays in the history.</p>
+          <div className="flex gap-3">
+            <button type="button" className="rounded-md border-2 border-current px-3 py-2 text-sm font-bold" disabled={pending} onClick={() => { setConfirming(false); onDelete(); }}>
+              Delete {e.description} for good
+            </button>
+            <button type="button" className={linkButton} onClick={() => setConfirming(false)}>Keep it</button>
+          </div>
         </div>
       )}
     </li>
@@ -366,6 +392,7 @@ function PaymentRow({
   onDelete: () => void;
 }) {
   const amount = formatMinor(s.amount_minor, s.currency);
+  const [confirming, setConfirming] = useState(false);
   return (
     <li className="flex flex-col gap-1 rounded-md bg-card px-4 py-3">
       <span>
@@ -396,12 +423,23 @@ function PaymentRow({
             Withdraw my dispute
           </button>
         )}
-        {s.can_delete && (
-          <button type="button" className={linkButton} disabled={pending} onClick={onDelete}>
+        {s.can_delete && !confirming && (
+          <button type="button" className={linkButton} disabled={pending} onClick={() => setConfirming(true)}>
             Delete this payment
           </button>
         )}
       </div>
+      {confirming && (
+        <div className="flex flex-col gap-2 rounded-md border-2 border-current p-3" role="group" aria-label="Confirm deleting this payment">
+          <p>Delete this {amount} payment for everyone? It can&apos;t be undone; it stays in the history.</p>
+          <div className="flex gap-3">
+            <button type="button" className="rounded-md border-2 border-current px-3 py-2 text-sm font-bold" disabled={pending} onClick={() => { setConfirming(false); onDelete(); }}>
+              Delete this payment for good
+            </button>
+            <button type="button" className={linkButton} onClick={() => setConfirming(false)}>Keep it</button>
+          </div>
+        </div>
+      )}
     </li>
   );
 }
@@ -412,9 +450,19 @@ function LeaveOrDelete({ group }: { group: Group }) {
   const [confirming, setConfirming] = useState<"leave" | "delete" | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const othersSignedIn = group.members.some((m) => m.status === "joined");
-  const mine = group.balances
-    .map((b) => ({ currency: b.currency, net: b.nets.find((n) => n.member_id === group.my_member_id)?.net_minor ?? 0 }))
-    .filter((b) => b.net !== 0);
+  const me = group.my_member_id;
+  const name = (id: string) => group.members.find((m) => m.id === id)?.display_name ?? "someone";
+  // What the user still pays or gets, as listed on the page (with Simplify off a net of 0 can
+  // still leave payments).
+  const open = group.balances.flatMap((b) =>
+    b.debts
+      .filter((d) => d.from_member_id === me || d.to_member_id === me)
+      .map((d) =>
+        d.from_member_id === me
+          ? `owe ${name(d.to_member_id)} ${formatMinor(d.amount_minor, b.currency)}`
+          : `are owed ${formatMinor(d.amount_minor, b.currency)} by ${name(d.from_member_id)}`,
+      ),
+  );
 
   const run = (what: "leave" | "delete") =>
     start(async () => {
@@ -447,9 +495,7 @@ function LeaveOrDelete({ group }: { group: Group }) {
       {confirming === "leave" && (
         <div className="flex flex-col gap-2 rounded-md border-2 border-current p-3" role="group" aria-label="Confirm leaving">
           <p>
-            {mine.length > 0
-              ? `You still ${mine.map((b) => (b.net < 0 ? `owe ${formatMinor(-b.net, b.currency)}` : `are owed ${formatMinor(b.net, b.currency)}`)).join(" and ")} in ${group.name}. It stays on the group under your name. `
-              : ""}
+            {open.length > 0 ? `You still ${open.join(", and ")} in ${group.name}. It stays on the group under your name. ` : ""}
             You won&apos;t see {group.name} anymore. Your own purchases stay in your spending, counted in full.
           </p>
           <div className="flex gap-2">

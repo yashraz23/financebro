@@ -43,7 +43,8 @@ as $$
   where m.group_id = gid and m.user_id = (select auth.uid());
 $$;
 
--- Whether anyone other than the caller holds a seat with a login in this group.
+-- Whether anyone other than the caller holds a seat with a login in this group. Only delete_group
+-- uses it (signed-in users can't call it: it answers for any group id).
 create function public.group_has_other_logins(gid uuid) returns boolean
 language sql
 stable
@@ -77,10 +78,9 @@ as $$
 $$;
 
 revoke execute on function public.my_seat(uuid) from public, anon, service_role;
-revoke execute on function public.group_has_other_logins(uuid) from public, anon, service_role;
+revoke execute on function public.group_has_other_logins(uuid) from public, anon, authenticated, service_role;
 revoke execute on function public.is_repeat_date(text, date, date) from public, anon, service_role;
 grant execute on function public.my_seat(uuid) to authenticated;
-grant execute on function public.group_has_other_logins(uuid) to authenticated;
 grant execute on function public.is_repeat_date(text, date, date) to authenticated;
 
 -- ---- Repeating shared bills ---------------------------------------------------------------------
@@ -101,6 +101,9 @@ create table public.recurring_expenses (
   freq text not null check (freq in ('weekly', 'biweekly', 'monthly')),
   anchor_date date not null,
   ended_at timestamptz,
+  -- The first date that no longer posts: the stopper's own local date (so a bill stopped in the
+  -- evening west of UTC doesn't post again the next morning), or the day someone in it left.
+  ended_on date,
   last_posted_on date,
   unique (id, group_id),
   foreign key (payer_member_id, group_id) references public.group_members (id, group_id),
@@ -751,6 +754,23 @@ begin
 end;
 $$;
 
+-- A link works only while whoever made it is still an owner of the group: removing someone, or
+-- them leaving or stepping down, stops every link they made.
+create function public.invite_from_owner(p_invite uuid) returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1 from public.group_invites i
+    join public.group_members m on m.group_id = i.group_id and m.user_id = i.created_by
+    where i.id = p_invite and m.role = 'owner'
+  );
+$$;
+
+revoke execute on function public.invite_from_owner(uuid) from public, anon, authenticated, service_role;
+
 -- What someone holding a live link may see before joining: names only, nothing with money.
 create function public.invite_preview(p_token_hash bytea)
 returns table (group_id uuid, group_name text, seat_name text, inviter_name text,
@@ -773,7 +793,8 @@ begin
   if public.is_group_member(inv.group_id) then
     state := 'member';
     group_id := inv.group_id;  -- they can open it already
-  elsif inv.revoked_at is not null or inv.used_at is not null or inv.expires_at <= now() then
+  elsif inv.revoked_at is not null or inv.used_at is not null or inv.expires_at <= now()
+     or not public.invite_from_owner(inv.id) then
     state := 'gone';
     return next;  -- no names for a dead link
     return;
@@ -820,7 +841,7 @@ begin
     raise exception 'already in this group' using errcode = 'SP409';
   end if;
   if inv.revoked_at is not null or inv.used_at is not null or inv.expires_at <= now()
-     or seat.id is null or seat.user_id is not null then
+     or seat.id is null or seat.user_id is not null or not public.invite_from_owner(inv.id) then
     raise exception 'this invite no longer works' using errcode = 'SP410';
   end if;
   if (select count(*) from public.group_members m where m.user_id = uid) >= 50 then
@@ -831,6 +852,35 @@ begin
   return inv.group_id;
 end;
 $$;
+
+-- Stops every repeat a seat pays for or shares in (when its person leaves or is removed), with a
+-- history row saying why. Dates from today on no longer post.
+create function public.stop_repeats_for_seat(p_seat uuid) returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  r record;
+begin
+  for r in
+    select x.id, x.group_id, x.description from public.recurring_expenses x
+    where x.ended_at is null
+      and (x.payer_member_id = p_seat
+           or exists (select 1 from public.recurring_expense_shares s
+                      where s.recurring_id = x.id and s.member_id = p_seat))
+    order by x.id
+    for no key update
+  loop
+    update public.recurring_expenses set ended_at = now(), ended_on = current_date where id = r.id;
+    perform public.write_activity(r.group_id, public.my_seat(r.group_id), 'repeat_stopped',
+      jsonb_build_object('description', r.description, 'reason', 'member_left'),
+      p_recurring => r.id);
+  end loop;
+end;
+$$;
+
+revoke execute on function public.stop_repeats_for_seat(uuid) from public, anon, authenticated, service_role;
 
 -- Leaving: the caller's seat becomes a guest again with the same name, so balances still add up.
 -- Links from the caller's own transactions to this group's expenses are cleared (they can't see
@@ -865,6 +915,8 @@ begin
   update public.transactions t set expense_id = null
   where t.user_id = uid
     and t.expense_id in (select e.id from public.expenses e where e.group_id = gid);
+  -- Repeats this seat is part of stop: nobody keeps being charged (or credited) after leaving.
+  perform public.stop_repeats_for_seat(seat.id);
   update public.group_members set user_id = null where id = seat.id;
 end;
 $$;
@@ -897,6 +949,8 @@ begin
   update public.transactions t set expense_id = null
   where t.user_id = seat.user_id
     and t.expense_id in (select e.id from public.expenses e where e.group_id = seat.group_id);
+  -- Repeats this seat is part of stop: nobody keeps being charged (or credited) after leaving.
+  perform public.stop_repeats_for_seat(seat.id);
   update public.group_members set user_id = null where id = seat.id;
 end;
 $$;
@@ -985,7 +1039,7 @@ begin
   end if;
   if p_on is null or p_on > current_date + 1
      or (r.last_posted_on is not null and p_on <= r.last_posted_on)
-     or (r.ended_at is not null and p_on > (r.ended_at at time zone 'UTC')::date) then
+     or (r.ended_on is not null and p_on >= r.ended_on) then
     return 'not_due';
   end if;
   if not public.is_repeat_date(r.freq, r.anchor_date, p_on) then
@@ -1015,8 +1069,9 @@ begin
 end;
 $$;
 
--- Whoever added a repeat, or an owner, stops it. Stopping is final.
-create function public.stop_repeat(p_recurring uuid) returns void
+-- Whoever added a repeat, or an owner, stops it. Stopping is final. p_today is the stopper's own
+-- local date (the API's); dates from it on no longer post. It must be within a day of UTC's.
+create function public.stop_repeat(p_recurring uuid, p_today date) returns void
 language plpgsql
 security definer
 set search_path = ''
@@ -1035,7 +1090,10 @@ begin
   if r.ended_at is not null then
     return;
   end if;
-  update public.recurring_expenses set ended_at = now() where id = r.id;
+  update public.recurring_expenses
+  set ended_at = now(),
+      ended_on = least(greatest(coalesce(p_today, current_date), current_date - 1), current_date + 1)
+  where id = r.id;
   perform public.write_activity(r.group_id, public.my_seat(r.group_id), 'repeat_stopped',
     jsonb_build_object('description', r.description), p_recurring => r.id);
 end;
@@ -1098,7 +1156,7 @@ end;
 $$;
 
 -- Whether someone other than the caller has put this expense in their own spending (a linked
--- purchase). The caller must be in the expense's group; the answer names nobody.
+-- purchase). Answers only whoever may edit the expense (its creator or an owner), names nobody.
 create function public.expense_linked_by_others(eid uuid) returns boolean
 language sql
 stable
@@ -1110,6 +1168,8 @@ as $$
     join public.expenses e on e.id = t.expense_id
     where t.expense_id = eid and t.user_id is distinct from (select auth.uid())
       and public.is_group_member(e.group_id)
+      -- Only whoever may edit the expense gets an answer (it's one bit about someone's ledger).
+      and (e.created_by = (select auth.uid()) or public.is_group_owner(e.group_id))
   );
 $$;
 
@@ -1125,7 +1185,7 @@ revoke execute on function public.remove_member(uuid) from public, anon, service
 revoke execute on function public.dispute_settlement(uuid) from public, anon, service_role;
 revoke execute on function public.withdraw_dispute(uuid) from public, anon, service_role;
 revoke execute on function public.post_recurring_expense(uuid, date) from public, anon, service_role;
-revoke execute on function public.stop_repeat(uuid) from public, anon, service_role;
+revoke execute on function public.stop_repeat(uuid, date) from public, anon, service_role;
 revoke execute on function public.delete_group(uuid) from public, anon, service_role;
 revoke execute on function public.set_member_role(uuid, text) from public, anon, service_role;
 revoke execute on function public.expense_linked_by_others(uuid) from public, anon, service_role;
@@ -1141,7 +1201,7 @@ grant execute on function public.remove_member(uuid) to authenticated;
 grant execute on function public.dispute_settlement(uuid) to authenticated;
 grant execute on function public.withdraw_dispute(uuid) to authenticated;
 grant execute on function public.post_recurring_expense(uuid, date) to authenticated;
-grant execute on function public.stop_repeat(uuid) to authenticated;
+grant execute on function public.stop_repeat(uuid, date) to authenticated;
 grant execute on function public.delete_group(uuid) to authenticated;
 grant execute on function public.set_member_role(uuid, text) to authenticated;
 grant execute on function public.expense_linked_by_others(uuid) to authenticated;

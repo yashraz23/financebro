@@ -633,3 +633,46 @@ def test_only_the_payer_changes_money_on_an_expense_in_their_spending(
             ).scalar_one()
             == -6000
         )
+
+
+def test_group_list_says_when_payments_are_still_open(
+    client: TestClient, people: tuple[Person, Person, Person]
+) -> None:
+    a, _, _ = people
+    made = _ok(
+        client.post(
+            "/groups",
+            headers=a.auth,
+            json={"name": "Open", "my_name": "Ana", "guests": ["Bo", "Cy"]},
+        ),
+        201,
+    )
+    gid, ana, (bo, cy) = made["id"], made["my_member_id"], made["guest_ids"]
+    today = date.today().isoformat()
+    # Bo paid $20 for Ana; Ana paid $20 for Cy: Ana is even overall but still owes Bo.
+    for payer, share in ((bo, ana), (ana, cy)):
+        _ok(
+            client.post(
+                f"/groups/{gid}/expenses",
+                headers=a.auth,
+                json={
+                    "description": "x",
+                    "total_minor": 2000,
+                    "currency": "USD",
+                    "payer_member_id": payer,
+                    "participants": [{"member_id": share}],
+                    "occurred_on": today,
+                },
+            ),
+            201,
+        )
+    mine = next(g for g in _ok(client.get("/groups", headers=a.auth))["groups"] if g["id"] == gid)
+    assert mine["seats"] == 3
+    assert mine["my_balances"] == [{"currency": "USD", "net_minor": 0, "open": True}]
+    detail = _group(client, a, gid)["balances"][0]
+    assert detail["even"] is False and detail["settled"] is False
+    bad = client.post(
+        "/groups", headers=a.auth, json={"name": "Bad", "my_name": "Ana", "guests": ["x" * 61]}
+    )
+    assert bad.status_code == 422
+    assert all(g["name"] != "Bad" for g in _ok(client.get("/groups", headers=a.auth))["groups"])

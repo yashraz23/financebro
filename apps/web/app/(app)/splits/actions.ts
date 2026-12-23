@@ -3,7 +3,8 @@
 // Splits actions (SPEC §7.2). Each calls the API as the signed-in user; the API and row-level
 // security decide what they may do. Ids are encoded into paths; nothing here does money math.
 import { refresh } from "next/cache";
-import { apiDeleteFor, apiGet, apiPatch, apiPost, type InvitePreview, type SplitMethod } from "@/lib/api";
+import { ApiError, apiDeleteFor, apiPatch, apiPost, type InvitePreview, type SplitMethod } from "@/lib/api";
+import { getSignedIn } from "@/lib/supabase/server";
 import { withSession, type ActionResult } from "@/lib/with-session";
 
 const id = encodeURIComponent;
@@ -22,21 +23,21 @@ export async function createGroup(input: {
   return mutate((t) => apiPost<{ id: string }>("/groups", t, input));
 }
 
-/** A group plus guests in one go (the Inbox's "Split with who?" and the setup card). */
+/** A group plus guests in one request: the API creates them in one transaction, so a bad name
+ * leaves nothing behind (the Inbox's "Split with who?"). */
 export async function createGroupWithGuests(input: {
   name: string;
   my_name: string;
   guests: string[];
 }): Promise<ActionResult<{ id: string; my_member_id: string; guest_ids: string[] }>> {
-  return mutate(async (t) => {
-    const group = await apiPost<{ id: string }>("/groups", t, { name: input.name, kind: "other", my_name: input.my_name });
-    const guest_ids: string[] = [];
-    for (const name of input.guests) {
-      guest_ids.push((await apiPost<{ id: string }>(`/groups/${id(group.id)}/members`, t, { display_name: name })).id);
-    }
-    const detail = await apiGet<{ my_member_id: string }>(`/groups/${id(group.id)}`, t);
-    return { id: group.id, my_member_id: detail.my_member_id, guest_ids };
-  });
+  return mutate((t) =>
+    apiPost<{ id: string; my_member_id: string; guest_ids: string[] }>("/groups", t, {
+      name: input.name,
+      kind: "other",
+      my_name: input.my_name,
+      guests: input.guests,
+    }),
+  );
 }
 
 export async function updateGroup(
@@ -87,9 +88,23 @@ export async function revokeInvite(groupId: string, memberId: string): Promise<A
   return mutate((t) => apiPost(`/groups/${id(groupId)}/members/${id(memberId)}/invite/revoke`, t, {}));
 }
 
+export type PreviewOutcome =
+  | { kind: "preview"; preview: InvitePreview }
+  | { kind: "final"; message: string } // the link is invalid or no longer works: forget it
+  | { kind: "retry"; message: string }; // waking up, offline or signed out: keep it and try again
+
 // The invite token travels only in request bodies, never in a URL (it isn't logged anywhere).
-export async function previewInvite(token: string): Promise<ActionResult<InvitePreview>> {
-  return withSession((t) => apiPost<InvitePreview>("/invites/preview", t, { token }));
+export async function previewInvite(token: string): Promise<PreviewOutcome> {
+  const session = await getSignedIn();
+  if (!session) return { kind: "retry", message: "Your session has ended. Sign in again." };
+  try {
+    return { kind: "preview", preview: await apiPost<InvitePreview>("/invites/preview", session.accessToken, { token }) };
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 410)) {
+      return { kind: "final", message: error.message };
+    }
+    return { kind: "retry", message: error instanceof ApiError ? error.message : "Something went wrong." };
+  }
 }
 
 export async function claimInvite(token: string, ageConfirmed: boolean): Promise<ActionResult<{ group_id: string }>> {

@@ -69,6 +69,7 @@ class NewGroup(BaseModel):
     name: SafeText = Field(min_length=1, max_length=80)
     kind: GroupKind = "other"
     my_name: Name
+    guests: list[Name] = Field(default_factory=list, max_length=20)  # added in the same go
 
 
 class GroupChange(BaseModel):
@@ -84,7 +85,7 @@ def list_groups(db: UserDb) -> dict[str, Any]:
 
 @router.post("/groups", status_code=status.HTTP_201_CREATED)
 def create_group(body: NewGroup, db: UserDb) -> dict[str, Any]:
-    return _call(lambda: splits.create_group(db, body.name, body.kind, body.my_name))
+    return _call(lambda: splits.create_group(db, body.name, body.kind, body.my_name, body.guests))
 
 
 @router.get("/groups/{group_id}")

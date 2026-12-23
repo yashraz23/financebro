@@ -3,8 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore, useTransition, type FormEvent } from "react";
-import { claimInvite, previewInvite } from "@/app/(app)/splits/actions";
-import type { InvitePreview } from "@/lib/api";
+import { claimInvite, previewInvite, type PreviewOutcome } from "@/app/(app)/splits/actions";
 import { clearInvite, readInvite, stashInvite, TOKEN_RE } from "@/lib/invite-stash";
 import { runAction } from "@/lib/run-action";
 
@@ -24,14 +23,16 @@ function currentToken(): string | null {
   return TOKEN_RE.test(fromHash) ? fromHash : readInvite();
 }
 
-type Loaded = { kind: "preview"; preview: InvitePreview } | { kind: "error"; message: string };
-
 export function JoinView({ signedIn }: { signedIn: boolean }) {
   const router = useRouter();
-  const token = useSyncExternalStore(subscribe, currentToken, () => null);
-  const [loaded, setLoaded] = useState<{ token: string; value: Loaded } | null>(null);
+  const stored = useSyncExternalStore(subscribe, currentToken, () => null);
+  const [loaded, setLoaded] = useState<{ token: string; outcome: PreviewOutcome } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [forgotten, setForgotten] = useState(false);
   const [pending, start] = useTransition();
   const [message, setMessage] = useState<string | null>(null);
+  // The token stays on screen once read, even after the stash is cleared for a final answer.
+  const token = forgotten ? null : (stored ?? loaded?.token ?? null);
 
   // Keep the invite for after sign-in, and take the token out of the address bar and history.
   useEffect(() => {
@@ -44,27 +45,50 @@ export function JoinView({ signedIn }: { signedIn: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (!signedIn || token === null) return;
+    if (!signedIn || stored === null) return;
     let cancelled = false;
-    void runAction(() => previewInvite(token)).then((r) => {
-      if (cancelled) return;
-      if (!r.ok || r.data.state === "member") clearInvite();
-      setLoaded({ token, value: r.ok ? { kind: "preview", preview: r.data } : { kind: "error", message: r.error } });
-    });
+    void previewInvite(stored)
+      .catch((): PreviewOutcome => ({
+        kind: "retry",
+        message: navigator.onLine === false ? "You're offline. Try again when you reconnect." : "Something went wrong.",
+      }))
+      .then((outcome) => {
+        if (cancelled) return;
+        // Only a final answer forgets the invite; waking up or a dropped connection keeps it.
+        if (outcome.kind === "final" || (outcome.kind === "preview" && outcome.preview.state === "member")) clearInvite();
+        setLoaded({ token: stored, outcome });
+      });
     return () => {
       cancelled = true;
     };
-  }, [signedIn, token]);
+  }, [signedIn, stored, attempt]);
 
   if (token === null) {
     return (
       <section className="flex flex-col gap-3">
-        <h1 className="text-2xl font-bold">This invite link isn&apos;t complete</h1>
-        <p>Open the whole link you were sent, or ask the person who sent it for a new one.</p>
+        <h1 className="text-2xl font-bold">{forgotten ? "Invite forgotten" : "This invite link isn't complete"}</h1>
+        <p>
+          {forgotten
+            ? "This browser no longer holds that invite."
+            : "Open the whole link you were sent, or ask the person who sent it for a new one."}
+        </p>
         {signedIn && <Link href="/splits" className="underline underline-offset-4">Go to your groups</Link>}
       </section>
     );
   }
+
+  const forget = (
+    <button
+      type="button"
+      className="self-start underline underline-offset-4"
+      onClick={() => {
+        clearInvite();
+        setForgotten(true);
+      }}
+    >
+      This invite isn&apos;t for me: forget it
+    </button>
+  );
 
   if (!signedIn) {
     return (
@@ -74,22 +98,38 @@ export function JoinView({ signedIn }: { signedIn: boolean }) {
         <Link href="/login?next=/join" className="self-start rounded-md bg-sign-yellow px-4 py-3 font-bold text-asphalt">
           Sign in or create an account
         </Link>
+        {forget}
       </section>
     );
   }
 
-  const value = loaded?.token === token ? loaded.value : null;
-  if (value === null) return <p role="status">Loading your invite...</p>;
-  if (value.kind === "error") {
+  const outcome = loaded?.token === token ? loaded.outcome : null;
+  if (outcome === null) return <p role="status">Loading your invite...</p>;
+  if (outcome.kind === "final") {
     return (
       <section role="alert" className="flex flex-col gap-3">
         <h1 className="text-2xl font-bold">This invite can&apos;t be used</h1>
-        <p>{value.message}</p>
+        <p>{outcome.message}</p>
         <Link href="/splits" className="self-start underline underline-offset-4">Go to your groups</Link>
       </section>
     );
   }
-  const p = value.preview;
+  if (outcome.kind === "retry") {
+    return (
+      <section role="alert" className="flex flex-col gap-3">
+        <h1 className="text-2xl font-bold">We couldn&apos;t open your invite yet</h1>
+        <p>{outcome.message} Your invite is kept in this browser.</p>
+        <button
+          type="button"
+          onClick={() => setAttempt((n) => n + 1)}
+          className="self-start rounded-md bg-sign-yellow px-4 py-3 font-bold text-asphalt"
+        >
+          Try again
+        </button>
+      </section>
+    );
+  }
+  const p = outcome.preview;
   if (p.state === "member") {
     return (
       <section className="flex flex-col gap-3">
@@ -126,9 +166,7 @@ export function JoinView({ signedIn }: { signedIn: boolean }) {
         {p.member_count} {p.member_count === 1 ? "person" : "people"} share costs here. You&apos;ll join as{" "}
         <strong>{p.seat_name}</strong>, and anything already added for {p.seat_name} stays with you.
       </p>
-      <p className="text-sm">
-        Members see this group&apos;s shared costs only, never your accounts, bills or income.
-      </p>
+      <p className="text-sm">Members see this group&apos;s shared costs only, never your accounts, bills or income.</p>
       {p.needs_age_confirmation && (
         <label className="flex items-center gap-2">
           <input type="checkbox" name="adult" required className="size-5" />
@@ -139,6 +177,7 @@ export function JoinView({ signedIn }: { signedIn: boolean }) {
         {pending ? "Joining..." : `Join ${p.group_name} as ${p.seat_name}`}
       </button>
       <p role="status" aria-live="polite" className="min-h-6 text-sm">{message}</p>
+      {forget}
     </form>
   );
 }

@@ -384,16 +384,13 @@ def balances(book: Book, seats: list[Seat], simplify_debts: bool) -> list[dict[s
                 "currency": currency,
                 "nets": [{"member_id": m, "net_minor": v} for m, v in by_seat.items()],
                 "debts": [_payment_view(p) for p in debts],
-                "settled": all(v == 0 for v in by_seat.values()),
+                # Settled means nobody owes anybody in this view. With Simplify off, everyone can
+                # be even overall while pairwise payments remain (a cycle): that isn't settled.
+                "settled": not debts and all(v == 0 for v in by_seat.values()),
+                "even": all(v == 0 for v in by_seat.values()),
             }
         )
     return out
-
-
-def _my_nets(book: Book, my_seat: str) -> dict[str, int]:
-    expenses, settlements = _money_book(book)
-    nets = group_net_balances(expenses, settlements)
-    return {currency: net.get(my_seat, 0) for currency, net in nets.items()}
 
 
 # ---- Repeats: posting due dates ----------------------------------------------------------------
@@ -410,7 +407,7 @@ def post_due_repeats(db: Session, group_id: UUID, today: date) -> int:
     posted = 0
     rows = db.execute(
         text(
-            "select id, freq, anchor_date, last_posted_on, ended_at from public.recurring_expenses"
+            "select id, freq, anchor_date, last_posted_on, ended_on from public.recurring_expenses"
             " where group_id = :g order by id"
         ),
         {"g": group_id},
@@ -420,8 +417,8 @@ def post_due_repeats(db: Session, group_id: UUID, today: date) -> int:
         if r["last_posted_on"] is not None:
             start = max(start, r["last_posted_on"] + timedelta(days=1))
         end = today
-        if r["ended_at"] is not None:
-            end = min(end, r["ended_at"].astimezone(UTC).date())
+        if r["ended_on"] is not None:  # dates from the stop day on don't post
+            end = min(end, r["ended_on"] - timedelta(days=1))
         if start > end:
             continue
         rule = parse_rule(_rule(r["freq"], r["anchor_date"]))
@@ -450,8 +447,7 @@ def list_groups(db: Session) -> dict[str, Any]:
     rows = list(
         db.execute(
             text(
-                "select g.id, g.name, g.kind, m.id as my_seat, m.role,"
-                " (select count(*) from public.group_members x where x.group_id = g.id) as seats"
+                "select g.id, g.name, g.kind, g.simplify_debts, m.id as my_seat, m.role"
                 " from public.groups g join public.group_members m"
                 " on m.group_id = g.id and m.user_id = :me order by g.created_at, g.id"
             ),
@@ -462,16 +458,23 @@ def list_groups(db: Session) -> dict[str, Any]:
     groups = []
     mine: list[tuple[str, int]] = []
     for r in rows:
-        nets = _my_nets(books[str(r["id"])], str(r["my_seat"]))
-        mine.extend(nets.items())
+        seats = _seats(db, r["id"])
+        my_seat = str(r["my_seat"])
+        rows_by_currency = []
+        for b in balances(books[str(r["id"])], seats, r["simplify_debts"]):
+            net = next((n["net_minor"] for n in b["nets"] if n["member_id"] == my_seat), 0)
+            mine.append((b["currency"], net))
+            # "Open": the user still pays or gets paid in this view, even if their net is 0.
+            open_ = any(my_seat in (d["from_member_id"], d["to_member_id"]) for d in b["debts"])
+            rows_by_currency.append({"currency": b["currency"], "net_minor": net, "open": open_})
         groups.append(
             {
                 "id": str(r["id"]),
                 "name": r["name"],
                 "kind": r["kind"],
                 "role": r["role"],
-                "seats": r["seats"],
-                "my_balances": [{"currency": c, "net_minor": v} for c, v in nets.items()],
+                "seats": len(seats),
+                "my_balances": rows_by_currency,
             }
         )
     totals = totals_by_currency(mine)
@@ -481,13 +484,22 @@ def list_groups(db: Session) -> dict[str, Any]:
     }
 
 
-def create_group(db: Session, name: str, kind: str, my_name: str) -> dict[str, Any]:
+def create_group(
+    db: Session, name: str, kind: str, my_name: str, guests: Sequence[str] = ()
+) -> dict[str, Any]:
+    """The group, the caller's owner seat and any guests, in this one request's transaction (a
+    failure leaves nothing behind)."""
     gid = _run(
         db,
         "select public.create_group(:n, :k, :m)",
         {"n": name, "k": kind, "m": my_name},
     ).scalar_one()
-    return {"id": str(gid)}
+    guest_ids = [
+        str(_run(db, "select public.add_guest(:g, :n)", {"g": gid, "n": guest}).scalar_one())
+        for guest in guests
+    ]
+    my_seat = db.execute(text("select public.my_seat(:g)"), {"g": gid}).scalar_one()
+    return {"id": str(gid), "my_member_id": str(my_seat), "guest_ids": guest_ids}
 
 
 def update_group(
@@ -1140,8 +1152,13 @@ def create_repeat(db: Session, group_id: UUID, data: ExpenseInput, freq: Freq) -
 
 
 def stop_repeat(db: Session, repeat_id: UUID) -> dict[str, Any]:
-    _run(db, "select public.stop_repeat(:r)", {"r": repeat_id},
-         {404: "That repeating bill isn't in any of your groups."})  # fmt: skip
+    # The stopper's own date: dates from it on don't post.
+    _run(
+        db,
+        "select public.stop_repeat(:r, :d)",
+        {"r": repeat_id, "d": _today(db)},
+        {404: "That repeating bill isn't in any of your groups."},
+    )
     return {"status": "stopped"}
 
 

@@ -224,7 +224,7 @@ export type SplitMethod = "equal" | "exact" | "percent" | "shares";
 export type MemberStatus = "you" | "joined" | "guest" | "left";
 export type GroupKind = "roommates" | "couple" | "family" | "trip" | "event" | "other";
 
-export type CurrencyAmount = { currency: string; net_minor: number };
+export type CurrencyAmount = { currency: string; net_minor: number; open?: boolean };
 
 export type GroupSummary = {
   id: string;
@@ -252,7 +252,8 @@ export type GroupBalance = {
   currency: string;
   nets: { member_id: string; net_minor: number }[];
   debts: Debt[];
-  settled: boolean;
+  settled: boolean; // nobody pays anybody in this view
+  even: boolean; // everyone's overall balance is 0 (payments may remain with Simplify off)
 };
 
 export type Share = { member_id: string; amount_minor: number; weight: number | null };
