@@ -391,9 +391,10 @@ def load_inputs(db: Session, now: datetime) -> RunwayInputs:
     tz = _zone(profile["time_zone"])
     history_start = first.astimezone(tz).date() if first else None
 
-    # For each of the user's purchases linked to a shared expense, their share of it (0 if they
-    # paid for others only). Only a live expense in the purchase's own currency, with the
-    # matching sign, counts this way; anything else counts in full (D-018).
+    # For each of the user's purchases linked to a shared expense they paid, their share of it (0
+    # if they paid for others only). Only a live expense in the purchase's own currency, with the
+    # matching sign and the user still the payer, counts this way; anything else counts in full
+    # (D-018).
     my_shares = {
         str(r["expense_id"]): r["share"]
         for r in db.execute(
@@ -407,7 +408,8 @@ def load_inputs(db: Session, now: datetime) -> RunwayInputs:
                 " left join public.group_members m"
                 " on m.group_id = e.group_id and m.user_id = (select auth.uid())"
                 " left join public.expense_shares s on s.expense_id = e.id and s.member_id = m.id"
-                " where t.expense_id is not null"
+                # Only while the user is still the one who paid; otherwise it counts in full.
+                " where t.expense_id is not null and e.payer_member_id = m.id"
             )
         ).mappings()
     }

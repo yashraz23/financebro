@@ -40,6 +40,7 @@ Freq = Literal["weekly", "biweekly", "monthly"]
 MAX_EXPENSES_SHOWN = 100
 MAX_ACTIVITY_SHOWN = 60
 MAX_POSTS_PER_VIEW = 60
+MAX_SHARE_WEIGHT = 1_000_000  # "shares" weights; the column is a 32-bit integer
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
 
@@ -63,8 +64,12 @@ _STATUS = {
     "40P01": 409,
     "23503": 409,
     "23514": 422,
+    "22003": 422,
     "42501": 403,
 }
+
+# Messages for a database code where the status alone would mislead.
+_CODE_MESSAGES = {"22003": "That number is too big."}
 
 _DEFAULT_MESSAGES = {
     403: "You can't do that in this group.",
@@ -108,6 +113,7 @@ _FRIENDLY = {
     "only the person who disputed it can withdraw that": (
         "Only the person who disputed it can withdraw the dispute."
     ),
+    "only someone who has joined can be an owner": "Only someone who has joined can be an owner.",
     "only whoever added it or an owner can stop it": (
         "Only whoever added it or an owner can stop it."
     ),
@@ -132,7 +138,11 @@ def _run(
         status = _STATUS.get(_sqlstate(exc) or "")
         if status is None:
             raise
-        message = (messages or {}).get(status) or _FRIENDLY.get(_db_message(exc))
+        message = (
+            (messages or {}).get(status)
+            or _FRIENDLY.get(_db_message(exc))
+            or _CODE_MESSAGES.get(_sqlstate(exc) or "")
+        )
         raise SplitsError(status, message or _DEFAULT_MESSAGES[status]) from None
 
 
@@ -244,8 +254,10 @@ def compute_shares(
             amounts = split_equal(total_minor, len(ordered))
             weights: list[int | None] = [None] * len(ordered)
         elif method == "shares":
-            if any(v is None or v < 1 for v in values):
-                raise SplitsError(422, "Give everyone a whole number of shares, 1 or more.")
+            if any(v is None or not 1 <= v <= MAX_SHARE_WEIGHT for v in values):
+                raise SplitsError(
+                    422, "Give everyone a whole number of shares, from 1 to 1,000,000."
+                )
             amounts = split_shares(total_minor, [int(v or 0) for v in values])
             weights = list(values)
         elif method == "percent":
@@ -717,9 +729,9 @@ def update_member(
             raise SplitsError(403, "Only an owner can change who is an owner.")
         if seat.user_id is None:
             raise SplitsError(409, "Only someone who has joined can be an owner.")
-        _run(db, "update public.group_members set role = :r where id = :m",
-             {"r": role, "m": member_id})  # fmt: skip
-        _check_now(db, {409: "Make someone else an owner first."})
+        # Through the database function: it takes the group lock, so two owners stepping each
+        # other down at once can't leave the group with no owner.
+        _run(db, "select public.set_member_role(:m, :r)", {"m": member_id, "r": role})
     return {"status": "updated"}
 
 
@@ -967,6 +979,22 @@ def edit_expense(db: Session, expense_id: UUID, data: ExpenseInput) -> dict[str,
                 "This is also in your own spending. To change who paid, delete it and add it"
                 " again.",
             )
+    # Someone else (whoever paid) has it in their own spending: their purchase is the amount they
+    # paid, so only they can change the total, who paid, or whether it's a refund.
+    changes_money = total != row.total_minor or str(data.payer_member_id) != str(
+        row.payer_member_id
+    )
+    if (
+        changes_money
+        and db.execute(
+            text("select public.expense_linked_by_others(:e)"), {"e": expense_id}
+        ).scalar_one()
+    ):
+        raise SplitsError(
+            409,
+            "Whoever paid has this in their own spending, so only they can change the total or"
+            " who paid. You can still change the name, date or split.",
+        )
     _run(
         db,
         "update public.expenses set payer_member_id = :p, description = :d, total_minor = :t,"

@@ -512,3 +512,124 @@ def test_inbox_split_links_the_purchase(
     assert card["split_suggestion"]["group_id"] == gid
     assert card["split_suggestion"]["because"]["description"] == "Corner Cafe"
     assert any(t["id"] == gid for t in inbox["split_groups"])
+
+
+def _pair_group(client: TestClient, a: Person, b: Person, name: str) -> tuple[str, str, str]:
+    """A group owned by a, with b joined through an invite: (group id, a's seat, b's seat)."""
+    gid = _ok(client.post("/groups", headers=a.auth, json={"name": name, "my_name": "Ana"}), 201)[
+        "id"
+    ]
+    seat_b = _ok(
+        client.post(f"/groups/{gid}/members", headers=a.auth, json={"display_name": "Bea"}), 201
+    )["id"]
+    token = _ok(client.post(f"/groups/{gid}/members/{seat_b}/invite", headers=a.auth))["token"]
+    _ok(client.post("/invites/claim", headers=b.auth, json={"token": token, "age_confirmed": True}))
+    return gid, _group(client, a, gid)["my_member_id"], seat_b
+
+
+def test_two_owners_stepping_each_other_down_at_once_keep_an_owner(
+    client: TestClient, people: tuple[Person, Person, Person]
+) -> None:
+    import threading
+
+    from sqlalchemy.exc import DBAPIError
+
+    from core.auth import get_verifier
+    from core.db import user_session
+
+    a, b, _ = people
+    gid, seat_a, seat_b = _pair_group(client, a, b, "Race")
+    _ok(client.patch(f"/groups/{gid}/members/{seat_b}", headers=a.auth, json={"role": "owner"}))
+    barrier = threading.Barrier(2)
+    outcome: dict[str, str] = {}
+
+    def step_down(who: Person, target: str, key: str) -> None:
+        claims = get_verifier().verify(who.token)
+        try:
+            with user_session(claims) as s:
+                barrier.wait()
+                s.execute(text("select public.set_member_role(:m, 'member')"), {"m": target})
+            outcome[key] = "ok"
+        except DBAPIError as exc:
+            outcome[key] = getattr(exc.orig, "sqlstate", "?") or "?"
+
+    threads = [
+        threading.Thread(target=step_down, args=(a, seat_b, "a")),
+        threading.Thread(target=step_down, args=(b, seat_a, "b")),
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert sorted(outcome.values())[0].startswith("SP"), outcome  # one of them was refused
+    assert "ok" in outcome.values(), outcome
+    roles = [m["role"] for m in _group(client, a if outcome["a"] == "ok" else b, gid)["members"]]
+    assert roles.count("owner") == 1
+
+
+def test_bad_input_is_refused_not_a_server_error(
+    client: TestClient, people: tuple[Person, Person, Person]
+) -> None:
+    a, _, _ = people
+    gid = _ok(client.post("/groups", headers=a.auth, json={"name": "Edge", "my_name": "Ana"}), 201)[
+        "id"
+    ]
+    me = _group(client, a, gid)["my_member_id"]
+    huge = client.post(
+        f"/groups/{gid}/expenses",
+        headers=a.auth,
+        json={
+            "description": "x",
+            "total_minor": 100,
+            "currency": "USD",
+            "payer_member_id": me,
+            "split_method": "shares",
+            "participants": [{"member_id": me, "value": 2**31}],
+            "occurred_on": date.today().isoformat(),
+        },
+    )
+    assert huge.status_code == 422
+    for path, body in (
+        ("/groups", '{"name": "ok", "my_name": "\\udfff"}'),
+        (f"/groups/{gid}/members", '{"display_name": "\\udfff"}'),
+    ):
+        r = client.post(path, headers={**a.auth, "Content-Type": "application/json"}, content=body)
+        assert r.status_code == 422, (path, r.status_code)
+
+
+def test_only_the_payer_changes_money_on_an_expense_in_their_spending(
+    client: TestClient, people: tuple[Person, Person, Person]
+) -> None:
+    a, b, _ = people
+    gid, seat_a, seat_b = _pair_group(client, a, b, "Linked")
+    body = {
+        "description": "Groceries",
+        "total_minor": 6000,
+        "currency": "USD",
+        "payer_member_id": seat_a,
+        "participants": [{"member_id": seat_a}, {"member_id": seat_b}],
+        "occurred_on": date.today().isoformat(),
+    }
+    eid = _ok(
+        client.post(
+            f"/groups/{gid}/expenses",
+            headers=a.auth,
+            json={**body, "record_on_account_id": a.account_id},
+        ),
+        201,
+    )["id"]
+    _ok(client.patch(f"/groups/{gid}/members/{seat_b}", headers=a.auth, json={"role": "owner"}))
+    # Bea (now an owner) can't change who paid or the total of Ana's purchase...
+    for change in ({"payer_member_id": seat_b}, {"total_minor": 60000}):
+        r = client.patch(f"/expenses/{eid}", headers=b.auth, json={**body, **change})
+        assert r.status_code == 409, r.text
+    # ...but can fix the name.
+    _ok(client.patch(f"/expenses/{eid}", headers=b.auth, json={**body, "description": "Food shop"}))
+    with get_admin_engine().connect() as conn:
+        assert (
+            conn.execute(
+                text("select amount_minor from public.transactions where expense_id = :e"),
+                {"e": eid},
+            ).scalar_one()
+            == -6000
+        )

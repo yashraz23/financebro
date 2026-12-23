@@ -84,10 +84,16 @@ insert into _ids select 'seat_g', public.add_guest((select v from _ids where k =
 insert into _ids select 'seat_h', public.add_guest((select v from _ids where k = 'g'), 'Guest H');
 select is((select position from public.group_members where id = (select v from _ids where k = 'seat_h')),
   3, 'add_guest puts the new seat last');
-select is(public._test_affected($$ update public.group_members set role = 'owner' where id = (select v from _ids where k = 'seat_g') $$),
-  1, 'an owner may set a role on a guest seat...');
+select throws_ok(
+  $$ update public.group_members set role = 'owner' where id = (select v from _ids where k = 'seat_g') $$,
+  '42501', null, 'roles change only through set_member_role (it takes the group lock)'
+);
+select throws_ok(
+  $$ select public.set_member_role((select v from _ids where k = 'seat_g'), 'owner') $$,
+  'SP409', null, 'a guest seat can''t be made an owner, so whoever claims it is not an owner'
+);
 select is((select role from public.group_members where id = (select v from _ids where k = 'seat_g')),
-  'member', '...but a guest seat is always a plain member, so whoever claims it is not an owner');
+  'member', 'the guest seat is still a plain member');
 
 -- Invites: only a hash reaches the database; issuing again stops the earlier link.
 select isnt(public.issue_invite((select v from _ids where k = 'seat_b'), sha256('tok-b-old'::bytea)), null,
@@ -443,9 +449,13 @@ select ok(not has_table_privilege('authenticated', 'public.group_activity', 'INS
 set local role authenticated;
 select public._login('a1111111-1111-4111-8111-111111111111');
 select throws_ok(
-  $$ update public.group_members set role = 'member' where display_name = 'A' and group_id = (select v from _ids where k = 'g') $$,
+  $$ select public.set_member_role(public.my_seat((select v from _ids where k = 'g')), 'member') $$,
   'SP409', null, 'the last owner cannot step down'
 );
+select is(public.expense_linked_by_others((select v from _ids where k = 'taxi')), true,
+  'A can tell that someone else (B) has the taxi in their own spending, without learning who');
+select is(public.expense_linked_by_others((select v from _ids where k = 'dinner')), false,
+  'only A''s own purchase links the dinner');
 select throws_ok(
   $$ select public.leave_group((select v from _ids where k = 'g')) $$, 'SP409', null,
   'the last owner cannot leave while someone else is in the group'

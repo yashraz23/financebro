@@ -1060,6 +1060,59 @@ begin
 end;
 $$;
 
+-- An owner makes someone who has joined an owner, or a plain member again. Takes the group lock
+-- first like every membership change, so two owners stepping each other down at once run one
+-- after the other and the second is refused: a group always keeps a signed-in owner.
+create function public.set_member_role(p_member uuid, p_role text) returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  seat public.group_members;
+begin
+  select * into seat from public.group_members m where m.id = p_member;
+  if (select auth.uid()) is null or not found then
+    raise exception 'no such member' using errcode = 'SP404';
+  end if;
+  perform 1 from public.groups g where g.id = seat.group_id for no key update;
+  select * into seat from public.group_members m where m.id = p_member for update;
+  if not found or not public.is_group_owner(seat.group_id) then
+    raise exception 'no such member' using errcode = 'SP404';
+  end if;
+  if p_role not in ('owner', 'member') then
+    raise exception 'no such role' using errcode = 'SP409';
+  end if;
+  if seat.user_id is null then
+    raise exception 'only someone who has joined can be an owner' using errcode = 'SP409';
+  end if;
+  if p_role = 'member' and seat.role = 'owner' and not exists (
+    select 1 from public.group_members m
+    where m.group_id = seat.group_id and m.id <> seat.id and m.role = 'owner'
+      and m.user_id is not null
+  ) then
+    raise exception 'make someone else an owner first' using errcode = 'SP409';
+  end if;
+  update public.group_members set role = p_role where id = seat.id;
+end;
+$$;
+
+-- Whether someone other than the caller has put this expense in their own spending (a linked
+-- purchase). The caller must be in the expense's group; the answer names nobody.
+create function public.expense_linked_by_others(eid uuid) returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1 from public.transactions t
+    join public.expenses e on e.id = t.expense_id
+    where t.expense_id = eid and t.user_id is distinct from (select auth.uid())
+      and public.is_group_member(e.group_id)
+  );
+$$;
+
 revoke execute on function public.create_group(text, text, text) from public, anon, service_role;
 revoke execute on function public.add_guest(uuid, text) from public, anon, service_role;
 revoke execute on function public.rename_my_seat(uuid, text) from public, anon, service_role;
@@ -1074,6 +1127,8 @@ revoke execute on function public.withdraw_dispute(uuid) from public, anon, serv
 revoke execute on function public.post_recurring_expense(uuid, date) from public, anon, service_role;
 revoke execute on function public.stop_repeat(uuid) from public, anon, service_role;
 revoke execute on function public.delete_group(uuid) from public, anon, service_role;
+revoke execute on function public.set_member_role(uuid, text) from public, anon, service_role;
+revoke execute on function public.expense_linked_by_others(uuid) from public, anon, service_role;
 grant execute on function public.create_group(text, text, text) to authenticated;
 grant execute on function public.add_guest(uuid, text) to authenticated;
 grant execute on function public.rename_my_seat(uuid, text) to authenticated;
@@ -1088,6 +1143,8 @@ grant execute on function public.withdraw_dispute(uuid) to authenticated;
 grant execute on function public.post_recurring_expense(uuid, date) to authenticated;
 grant execute on function public.stop_repeat(uuid) to authenticated;
 grant execute on function public.delete_group(uuid) to authenticated;
+grant execute on function public.set_member_role(uuid, text) to authenticated;
+grant execute on function public.expense_linked_by_others(uuid) to authenticated;
 
 -- ---- Privileges and policies --------------------------------------------------------------------
 -- A table-level grant covers every column, so each table's broad grant is revoked before the
@@ -1098,10 +1155,11 @@ grant execute on function public.delete_group(uuid) to authenticated;
 revoke insert, delete on table public.groups from authenticated;
 drop policy groups_delete_owner on public.groups;
 
--- group_members: seats are created by create_group and add_guest, and claimed by claim_invite.
--- Owners rename, reorder and change roles directly (seat_rules and check_group_owners keep that
--- safe); only guest seats can be deleted, and history still blocks it through foreign keys.
-revoke insert on table public.group_members from authenticated;
+-- group_members: seats are created by create_group and add_guest, claimed by claim_invite, and
+-- made owner or member by set_member_role (which takes the group lock). Owners rename and reorder
+-- directly; only guest seats can be deleted, and history still blocks it through foreign keys.
+revoke insert, update on table public.group_members from authenticated;
+grant update (display_name, position) on table public.group_members to authenticated;
 alter policy group_members_delete_owner on public.group_members
   using (public.is_group_owner(group_id) and user_id is null);
 

@@ -28,6 +28,9 @@ def _safe_text(value: str) -> str:
     """No control characters (a pasted NUL would make Postgres error, and errors must not leak)."""
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
         raise ValueError("text can't contain control characters")
+    # A lone UTF-16 surrogate (JSON allows "\udfff") can't be stored as UTF-8.
+    if any(0xD800 <= ord(ch) <= 0xDFFF for ch in value):
+        raise ValueError("text can't contain broken characters")
     return value
 
 
