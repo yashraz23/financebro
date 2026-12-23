@@ -625,9 +625,17 @@ select public._run(
   'insert into public.recurring_expense_shares (group_id, recurring_id, member_id, amount_minor)
    select (select v from _ids where k = ''g2''), (select v from _ids where k = ''rep_c''), m.id, 500
    from public.group_members m where m.group_id = (select v from _ids where k = ''g2'')');
+insert into public.group_members (group_id, display_name, position) values
+  ((select v from _ids where k = 'g2'), 'Guest Q', 2);
+insert into public.group_invites (group_id, created_by, member_id, token_hash) values
+  ((select v from _ids where k = 'g2'), 'c3333333-3333-4333-8333-333333333333',
+   (select id from public.group_members where display_name = 'Guest Q' and group_id = (select v from _ids where k = 'g2')),
+   sha256('tok-q'::bytea));
 delete from auth.users where id = 'c3333333-3333-4333-8333-333333333333';
 select ok((select ended_on is not null from public.recurring_expenses where id = (select v from _ids where k = 'rep_c')),
   'deleting an account stops the repeats that person was in');
+select ok((select revoked_at is not null from public.group_invites where token_hash = sha256('tok-q'::bytea)),
+  'deleting an account stops the links that person made');
 select is((select role from public.group_members where group_id = (select v from _ids where k = 'g2') and display_name = 'D'),
   'owner', 'when the only owner deletes their account, the next person becomes owner');
 delete from auth.users where id = 'd4444444-4444-4444-8444-444444444444';

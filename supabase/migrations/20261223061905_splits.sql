@@ -158,6 +158,26 @@ create table public.group_invites (
 create unique index group_invites_one_open_per_seat
   on public.group_invites (member_id) where used_at is null and revoked_at is null;
 
+-- When the person who made a link deletes their account, the foreign key clears created_by; the
+-- link stops for good right then (seat triggers run too late to find it by its maker).
+create function public.invite_maker_gone() returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if old.created_by is not null and new.created_by is null and new.used_at is null then
+    new.revoked_at := coalesce(new.revoked_at, now());
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.invite_maker_gone() from public, anon, authenticated, service_role;
+
+create trigger group_invites_maker_gone
+  before update of created_by on public.group_invites
+  for each row execute function public.invite_maker_gone();
+
 -- ---- The group's history ------------------------------------------------------------------------
 -- Append-only, and written only by the SECURITY DEFINER triggers below, so a change can't skip it
 -- and nobody can edit or forge an entry. Snapshots hold group-visible fields only (member ids,

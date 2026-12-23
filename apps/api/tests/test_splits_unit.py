@@ -42,4 +42,8 @@ def test_split_buddy_drops_people_who_left_and_falls_back_to_equal() -> None:
     assert [p["member_id"] for p in without_c["participants"]] == ["A", "B"]
     assert all(p["value"] is None for p in without_c["participants"])
     assert split_buddy(past, "Corner Cafe", set()) is None
-    assert split_buddy(past, "Corner Cafe", {"A"}) is None  # a "split" with only the user
+    assert split_buddy(past, "Corner Cafe", {"A"}, {"A"}) is None  # only the user is left
+    # Someone splitting with one friend (the user's own seat wasn't in it) still gets a suggestion.
+    one_friend = [PastSplit("g1", "Flat", "Bakery", date(2026, 12, 20), "equal", [("B", None)])]
+    suggestion = split_buddy(one_friend, "Bakery", {"A", "B"}, {"A"})
+    assert suggestion is not None and [p["member_id"] for p in suggestion["participants"]] == ["B"]

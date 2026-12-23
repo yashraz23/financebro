@@ -543,3 +543,9 @@ independent oracle-test writer for the new money function); 31 findings, all tak
     that can't work. Losing a two-owner race says "Only an owner can change who is an owner".
   - Group, seat and expense names are trimmed and can't be blank (spaces only were accepted
     before M4 too). The group list loads seats in one query.
+- **Last check** (a live re-check of those fixes, all closed, and a regression read of the fix
+  commit), four small things fixed: deleting an account now stops the links that person made (the
+  foreign key clears the maker before seat triggers run, so a trigger on the invite itself does
+  it); reopening a link after "forget it" shows it again; Split Buddy still suggests a split with
+  one friend (it refuses only when the user alone would be left); names made only of zero-width
+  characters count as blank.

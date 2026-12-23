@@ -4,6 +4,7 @@ Every route runs as the signed-in user (UserDb), so another group's ids answer 4
 echo what was sent (main.validation_error), and nothing here logs names or amounts (SPEC §9).
 """
 
+import unicodedata
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -50,9 +51,10 @@ def _repeat_start(value: date) -> date:
 
 
 def _not_blank(value: str) -> str:
-    """Names and descriptions are trimmed and must have something in them."""
+    """Names and descriptions are trimmed and must have something visible in them (spaces and
+    invisible format characters such as zero-width spaces don't count)."""
     stripped = value.strip()
-    if not stripped:
+    if not any(not ch.isspace() and unicodedata.category(ch) != "Cf" for ch in stripped):
         raise ValueError("this can't be blank")
     return stripped
 

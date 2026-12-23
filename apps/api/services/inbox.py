@@ -334,6 +334,7 @@ def inbox(db: Session) -> dict[str, Any]:
         splits.recent_splits(db, today - timedelta(days=SPLIT_BUDDY_DAYS)) if split_groups else []
     )
     active_seats = {m["id"] for g in split_groups for m in g["members"] if m["status"] != "left"}
+    my_seats = {m["id"] for g in split_groups for m in g["members"] if m["status"] == "you"}
     proposals = (
         db.execute(
             text(
@@ -477,7 +478,7 @@ def inbox(db: Session) -> dict[str, Any]:
                     }
         suggestion = None
         if pay["kind"] == "purchase" and not pay.get("pending"):
-            suggestion = split_buddy(past_splits, pay.get("merchant"), active_seats)
+            suggestion = split_buddy(past_splits, pay.get("merchant"), active_seats, my_seats)
         by_upload.setdefault(str(p["upload_id"]), []).append(
             {
                 "id": str(p["id"]),
@@ -537,7 +538,10 @@ def inbox(db: Session) -> dict[str, Any]:
 
 
 def split_buddy(
-    past: list[splits.PastSplit], merchant: str | None, active_seats: set[str] | None = None
+    past: list[splits.PastSplit],
+    merchant: str | None,
+    active_seats: set[str] | None = None,
+    my_seats: set[str] | None = None,
 ) -> dict[str, Any] | None:
     """SPEC §7.1 step 5, as a lookup (D-018): if the same merchant was split in exactly one of the
     user's groups lately, suggest that group with the same people and method. Two groups, or none,
@@ -553,7 +557,8 @@ def split_buddy(
         for member_id, weight in latest.shares
         if active_seats is None or member_id in active_seats
     ]
-    if len(people) < 2:  # a "split" with only the user would just be their own purchase
+    # Nobody left, or only the user: that "split" would just be their own purchase.
+    if not people or all(member_id in (my_seats or set()) for member_id, _ in people):
         return None
     # Exact amounts belonged to that total, and weights no longer add up once someone has left:
     # then the same people split equally fits a new one.

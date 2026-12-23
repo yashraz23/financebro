@@ -47,8 +47,13 @@ export function JoinView({ signedIn }: { signedIn: boolean }) {
       }
     };
     take();
-    window.addEventListener("hashchange", take);
-    return () => window.removeEventListener("hashchange", take);
+    // Opening a link again (even one the user said wasn't for them) counts as a new open.
+    const reopened = () => {
+      if (TOKEN_RE.test(window.location.hash.slice(1))) setForgotten(null);
+      take();
+    };
+    window.addEventListener("hashchange", reopened);
+    return () => window.removeEventListener("hashchange", reopened);
   }, []);
 
   useEffect(() => {

@@ -593,6 +593,8 @@ def test_bad_input_is_refused_not_a_server_error(
         {"name": "   ", "my_name": "Ana"},
         {"name": "ok", "my_name": " ", "guests": ["Bo"]},
         {"name": "ok", "my_name": "Ana", "guests": ["  "]},
+        {"name": chr(0x200B), "my_name": "Ana"},  # a zero-width space looks blank too
+        {"name": "ok", "my_name": chr(0xFEFF) + chr(0x2060)},
     ]
     for blank in blanks:
         assert client.post("/groups", headers=a.auth, json=blank).status_code == 422
