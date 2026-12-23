@@ -81,3 +81,85 @@ def group_net_balances(
         book[s.from_member] = book.get(s.from_member, 0) + s.amount_minor
         book[s.to_member] = book.get(s.to_member, 0) - s.amount_minor
     return result
+
+
+def _book_order(
+    expenses: list[Expense], settlements: list[Settlement]
+) -> dict[str, dict[str, int]]:
+    """Rank of each member by first appearance, separately in each currency."""
+    ranks: dict[str, dict[str, int]] = {}
+    for e in expenses:
+        rank = ranks.setdefault(e.currency.upper(), {})
+        for member in (e.payer, *e.shares):
+            rank.setdefault(member, len(rank))
+    for s in settlements:
+        rank = ranks.setdefault(s.currency.upper(), {})
+        for member in (s.from_member, s.to_member):
+            rank.setdefault(member, len(rank))
+    return ranks
+
+
+def pairwise_debts(
+    expenses: Iterable[Expense], settlements: Iterable[Settlement] = ()
+) -> dict[str, list[Payment]]:
+    """Who owes whom with Simplify debts off: one payment per pair per currency, never netted
+    across currencies (docs/money-core.md, "pairwise_debts")."""
+    expense_list = list(expenses)
+    settlement_list = list(settlements)
+    ranks = _book_order(expense_list, settlement_list)
+    # owed[currency][(debtor, creditor)] = amount; the pair is netted at the end.
+    owed: dict[str, dict[tuple[str, str], int]] = {}
+    for e in expense_list:
+        if sum(e.shares.values()) != e.total_minor:
+            raise ValueError(f"shares add up to {sum(e.shares.values())}, not {e.total_minor}")
+        book = owed.setdefault(e.currency.upper(), {})
+        for member, share in e.shares.items():
+            if member == e.payer or share == 0:
+                continue
+            if share > 0:
+                book[(member, e.payer)] = book.get((member, e.payer), 0) + share
+            else:
+                book[(e.payer, member)] = book.get((e.payer, member), 0) - share
+    for s in settlement_list:
+        if s.amount_minor <= 0:
+            raise ValueError("a settlement must be a positive amount")
+        book = owed.setdefault(s.currency.upper(), {})
+        # from paid to: a debt of the amount from `to` back to `from`.
+        key = (s.to_member, s.from_member)
+        book[key] = book.get(key, 0) + s.amount_minor
+
+    result: dict[str, list[Payment]] = {}
+    for currency, book in owed.items():
+        rank = ranks[currency]
+        pairs: dict[tuple[str, str], int] = {}
+        for (debtor, creditor), amount in book.items():
+            if debtor == creditor:
+                continue
+            low, high = sorted((debtor, creditor), key=lambda m: rank[m])
+            # Positive = low owes high.
+            signed = amount if debtor == low else -amount
+            pairs[(low, high)] = pairs.get((low, high), 0) + signed
+        payments: list[Payment] = []
+        for (low, high), net in pairs.items():
+            if net > 0:
+                payments.append(Payment(low, high, net))
+            elif net < 0:
+                payments.append(Payment(high, low, -net))
+        payments.sort(key=lambda p: (rank[p.from_member], rank[p.to_member]))
+        result[currency] = payments
+    return result
+
+
+def member_effect(expense: Expense, member: str) -> int:
+    """+total if the member paid, minus their share: positive = they lent, negative = they owe."""
+    paid = expense.total_minor if expense.payer == member else 0
+    return paid - expense.shares.get(member, 0)
+
+
+def totals_by_currency(amounts: Iterable[tuple[str, int]]) -> dict[str, int]:
+    """Sum amounts per currency, never across currencies; zeros are kept."""
+    totals: dict[str, int] = {}
+    for currency, amount in amounts:
+        code = currency.upper()
+        totals[code] = totals.get(code, 0) + amount
+    return totals

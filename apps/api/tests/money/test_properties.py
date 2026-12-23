@@ -14,7 +14,14 @@ from money.ledger import Txn
 from money.plan import BillItem, IncomeItem, build_plan
 from money.proposals import LedgerState, Proposal, apply
 from money.schedule import ScheduleError, occurrences, parse_rule
-from money.simplify import Expense, Settlement, group_net_balances, simplify
+from money.simplify import (
+    Expense,
+    Settlement,
+    group_net_balances,
+    net_balances,
+    pairwise_debts,
+    simplify,
+)
 from money.splits import SplitError, split_equal, split_exact, split_percent, split_shares
 
 PROPS = settings(max_examples=300, deadline=None)
@@ -108,6 +115,63 @@ def test_balances_never_net_two_currencies() -> None:
     assert books == {"USD": {"A": 1500, "B": -500, "C": -1000}, "EUR": {"B": 1000, "A": -1000}}
     for book in books.values():
         assert sum(book.values()) == 0
+
+
+MEMBERS = ["A", "B", "C", "D", "E"]
+
+
+@st.composite
+def _group_books(draw: st.DrawFn) -> tuple[list[Expense], list[Settlement]]:
+    expenses: list[Expense] = []
+    for _ in range(draw(st.integers(min_value=0, max_value=8))):
+        payer = draw(st.sampled_from(MEMBERS))
+        people = draw(st.lists(st.sampled_from(MEMBERS), min_size=1, max_size=5, unique=True))
+        total = draw(st.integers(min_value=-(10**9), max_value=10**9).filter(lambda t: t != 0))
+        shares = split_equal(total, len(people))
+        expenses.append(
+            Expense(
+                payer,
+                draw(st.sampled_from(["USD", "EUR"])),
+                total,
+                dict(zip(people, shares, strict=True)),
+            )
+        )
+    settlements = [
+        Settlement(
+            f,
+            t,
+            draw(st.integers(min_value=1, max_value=10**9)),
+            draw(st.sampled_from(["USD", "EUR"])),
+        )
+        for f, t in draw(
+            st.lists(
+                st.tuples(st.sampled_from(MEMBERS), st.sampled_from(MEMBERS)).filter(
+                    lambda p: p[0] != p[1]
+                ),
+                max_size=5,
+            )
+        )
+    ]
+    return expenses, settlements
+
+
+@PROPS
+@given(books=_group_books())
+def test_pairwise_debts_keep_every_net_balance(
+    books: tuple[list[Expense], list[Settlement]],
+) -> None:
+    expenses, settlements = books
+    pairwise = pairwise_debts(expenses, settlements)
+    nets = group_net_balances(expenses, settlements)
+    assert pairwise.keys() == nets.keys()
+    for currency, payments in pairwise.items():
+        applied = net_balances((p.from_member, p.to_member, p.amount_minor) for p in payments)
+        for member, value in nets[currency].items():
+            assert applied.get(member, 0) == value
+        pairs = [frozenset((p.from_member, p.to_member)) for p in payments]
+        assert len(pairs) == len(set(pairs))  # at most one payment per pair
+        assert all(p.amount_minor > 0 and p.from_member != p.to_member for p in payments)
+    assert pairwise_debts(expenses, settlements) == pairwise  # deterministic
 
 
 # ---- Forecast ---------------------------------------------------------------------------------
