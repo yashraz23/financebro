@@ -63,6 +63,10 @@ disagree. The app's name lives only in `brand.json`.
 - Supabase CLI v3: local by default, `--remote` for hosted, config is `supabase/config.jsonc`.
   Every CLI command validates the email template path, so templates are generated on `pnpm install`.
 - FastAPI 0.168 nests included routers; list routes from `app.openapi()["paths"]`, not `app.routes`.
+- Splits (D-018): who is in a group changes only through the SECURITY DEFINER functions in the
+  splits migration; a deferred trigger checks every split adds up and writes the history, so
+  pgTAP tests fire it with `set constraints all immediate` (see `supabase/tests/splits.test.sql`).
+  Invite tokens are hashed in the API; `/join#token` keeps them out of URLs the server sees.
 - Model output is data: never log it, never store it raw (clean, redact, map to fixed lists), and
   never let it decide what is saved. Locally, with no OpenRouter key, a fake reader stands in.
 - Server Actions cap bodies at 1 MB; images go through `app/(app)/inbox/upload/route.ts`.

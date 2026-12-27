@@ -342,7 +342,7 @@ function UploadCard({ upload, inbox, onDone }: { upload: InboxUpload; inbox: Inb
         </div>
       </div>
       {upload.proposals.map((p) => (
-        <ProposalCard key={p.id} proposal={p} accounts={inbox.accounts} onDone={onDone} />
+        <ProposalCard key={p.id} proposal={p} accounts={inbox.accounts} groups={inbox.split_groups} onDone={onDone} />
       ))}
     </article>
   );

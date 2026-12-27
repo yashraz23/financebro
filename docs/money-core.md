@@ -102,6 +102,37 @@ Goldens: 10000 equal by 3 → [3334, 3333, 3333]. 5 equal by 3 → [2, 2, 1]. 80
   (never netted across currencies), the payer gets `+total`, each member `−share`; a settlement
   (from pays to) gives `from +amount`, `to −amount`. Shares must sum to the total.
 - Golden: A owes B 2000 and B owes C 2000 → `[Payment("A", "C", 2000)]`.
+- `pairwise_debts(expenses, settlements=()) -> dict[str, list[Payment]]` (M4): who owes whom
+  when Simplify debts is off. Per **currency** (upper-cased, never netted across currencies):
+  1. For each expense, every member with a nonzero share who isn't the payer owes the payer that
+     share. A negative share (a refund) reverses it: the payer owes that member `|share|`. The
+     payer's own share creates no debt. Shares must sum to the total (else `ValueError`).
+  2. A settlement (from pays to, `amount_minor > 0`, else `ValueError`) is a debt of `amount`
+     from `to` back to `from`: it pays down what `from` owed `to`, and any excess means `to` now
+     owes `from`.
+  3. Debts between the same two members net out both ways into **at most one** `Payment`
+     (debtor, creditor, positive amount). A pair that nets to 0 gives no payment.
+  4. Order, separately in each currency: members are ranked by first appearance, scanning that
+     currency's expenses in the order given (payer first, then the share keys in mapping order),
+     then its settlements (from, then to). Payments are sorted by (debtor's rank, creditor's
+     rank).
+  5. A currency appears only if an expense or settlement used it, with `[]` when everyone is
+     square in it.
+  - Property: `net_balances((p.from_member, p.to_member, p.amount_minor) for p in result[c])`
+    equals `group_net_balances(...)[c]` for every member whose net there is nonzero, and gives
+    0 (or leaves out) everyone else.
+  - Goldens: A paid 9000 for A, B, C at 3000 each → `{"USD": [B→A 3000, C→A 3000]}`. Add B paid
+    3000 for A and B at 1500 each → `[B→A 1500, C→A 3000]`. Add a settlement C pays A 3000 →
+    `[B→A 1500]`. Instead, B pays A 2000 → `[A→B 500, C→A 3000]`. A refund (A's total −3000,
+    shares A −1500, B −1500) → `[A→B 1500]`. A USD and a EUR expense → two separate lists.
+- `member_effect(expense, member) -> int` (M4): what one expense did to one member's balance:
+  `+total_minor` if they paid it, minus their share (0 if they have none). Positive = they lent
+  (are owed), negative = they owe. Golden: A paid 9000 for A, B, C at 3000 each → A `+6000`,
+  B `−3000`, D `0`. A refund A paid −3000 with shares A −1500, B −1500 → A `−1500`, B `+1500`.
+- `totals_by_currency(amounts: Iterable[tuple[str, int]]) -> dict[str, int]` (M4): sums per
+  upper-cased currency, never across currencies; currencies in first-appearance order; a total of
+  0 is kept. Golden: `[("USD", 500), ("eur", -200), ("USD", -700)]` →
+  `{"USD": -200, "EUR": -200}`.
 
 ## `money.schedule`
 

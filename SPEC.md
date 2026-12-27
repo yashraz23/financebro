@@ -205,7 +205,7 @@ Every table has `id`, `created_at`, and `user_id` or `group_id`. Row-level secur
 | `transactions` | account, amount, currency, kind, merchant, category, occurred_at, source, status |
 | `bills` | name, amount, currency, repeat rule, next due date, type (housing, utilities, insurance, card payment, loan, childcare, medical, education, subscription, tax, other), autopay |
 | `incomes` | name, amount, repeat rule or one-time, next date, confirmed or not |
-| `groups`, `group_members` | members can be guests until they claim their spot |
+| `groups`, `group_members` | members can be guests until they claim their spot. *(v2.2)* Plus `group_invites` (hashed, single-use links), `group_activity` (the group's history, written by triggers) and `recurring_expenses` (D-018) |
 | `expenses`, `expense_shares` | payer, total, split method, each person's share |
 | `settlements` | from, to, amount, currency, method note |
 | `proposals` | kind, payload, reason, source lane, status, applied_at |
@@ -271,7 +271,7 @@ class ScreenshotResult(BaseModel):
 
 3. Code parses `amount_text` into cents. If it can't, the field stays blank.
 4. Code checks for duplicates: same amount, similar merchant, within 2 days. Possible duplicates get flagged, never silently dropped.
-5. Split Buddy suggests a split if it looks shared. *(v2.2)* Arrives in M4 with groups and expense entry (D-017).
+5. Split Buddy suggests a split if it looks shared. *(v2.2)* A lookup, not a model: the same merchant split in exactly one of the user's groups lately (D-018).
 6. The user sees a card: **Confirm**, **Edit**, **Split** or **Discard**.
 7. The image is deleted on confirm or discard, or after 24 hours.
 
@@ -288,6 +288,8 @@ class ScreenshotResult(BaseModel):
 - **Simplify debts** is a toggle per group.
 
 **Split math:** round down to the cent, then hand out leftover cents one at a time, largest remainder first, ties by member order. Shares must always add up exactly to the total.
+
+*(v2.2)* As built in M4 (D-018): invite links are for one guest seat, work once and last 7 days; a disputed payment doesn't count until it's withdrawn or deleted; whoever added an expense or an owner can change it; deletes are soft and logged; a repeating shared bill stores its split and posts each date once.
 
 **Simplify math:** work out each person's net balance, then repeatedly match the biggest debtor with the biggest creditor. It must keep everyone's net balance the same and use at most *n − 1* payments. Don't claim it finds the fewest possible payments.
 

@@ -26,7 +26,14 @@ from core.config import get_settings
 from core.db import user_session
 from core.llm import Usage
 from money.parse import parse_amount_text
-from pipelines.inbox.dedupe import LOOKBACK_DAYS, DueBill, Seen, find_bill, flags_for
+from pipelines.inbox.dedupe import (
+    LOOKBACK_DAYS,
+    DueBill,
+    Seen,
+    find_bill,
+    flags_for,
+    similar_merchant,
+)
 from pipelines.inbox.image import CleanImage
 from pipelines.inbox.interpret import (
     MONEY_OUT,
@@ -37,9 +44,11 @@ from pipelines.inbox.interpret import (
     signed,
 )
 from pipelines.inbox.reader import Reader, ReadOutcome
+from services import splits
 from services.bills import BillError, pay_bill
 
 ACTIVE = ("reading", "ready")
+SPLIT_BUDDY_DAYS = 120  # how far back Split Buddy looks for the same merchant in a group
 _LOCK_SALT = 7_301  # namespaces the per-user advisory lock
 
 
@@ -319,6 +328,13 @@ def inbox(db: Session) -> dict[str, Any]:
         .mappings()
         .all()
     )
+    today = datetime.now(UTC).astimezone(tz).date()
+    split_groups = splits.split_targets(db)
+    past_splits = (
+        splits.recent_splits(db, today - timedelta(days=SPLIT_BUDDY_DAYS)) if split_groups else []
+    )
+    active_seats = {m["id"] for g in split_groups for m in g["members"] if m["status"] != "left"}
+    my_seats = {m["id"] for g in split_groups for m in g["members"] if m["status"] == "you"}
     proposals = (
         db.execute(
             text(
@@ -460,6 +476,9 @@ def inbox(db: Session) -> dict[str, Any]:
                         "currency": bill.currency,
                         "preselect": preselect,
                     }
+        suggestion = None
+        if pay["kind"] == "purchase" and not pay.get("pending"):
+            suggestion = split_buddy(past_splits, pay.get("merchant"), active_seats, my_seats)
         by_upload.setdefault(str(p["upload_id"]), []).append(
             {
                 "id": str(p["id"]),
@@ -468,6 +487,7 @@ def inbox(db: Session) -> dict[str, Any]:
                 "duplicates": duplicates,
                 "replaces_hold": hold,
                 "pays_bill": pays_bill,
+                "split_suggestion": suggestion,
             }
         )
 
@@ -502,6 +522,7 @@ def inbox(db: Session) -> dict[str, Any]:
             }
             for u in uploads
         ],
+        "split_groups": split_groups,
         "old_holds": [
             {
                 "id": str(h["id"]),
@@ -513,6 +534,49 @@ def inbox(db: Session) -> dict[str, Any]:
             }
             for h in old_holds
         ],
+    }
+
+
+def split_buddy(
+    past: list[splits.PastSplit],
+    merchant: str | None,
+    active_seats: set[str] | None = None,
+    my_seats: set[str] | None = None,
+) -> dict[str, Any] | None:
+    """SPEC §7.1 step 5, as a lookup (D-018): if the same merchant was split in exactly one of the
+    user's groups lately, suggest that group with the same people and method. Two groups, or none,
+    means no suggestion (rule 8: don't guess)."""
+    if not merchant:
+        return None
+    matches = [p for p in past if similar_merchant(p.description, merchant)]
+    if not matches or len({m.group_id for m in matches}) != 1:
+        return None
+    latest = matches[0]  # newest first
+    people = [
+        (member_id, weight)
+        for member_id, weight in latest.shares
+        if active_seats is None or member_id in active_seats
+    ]
+    # Nobody left, or only the user: that "split" would just be their own purchase.
+    if not people or all(member_id in (my_seats or set()) for member_id, _ in people):
+        return None
+    # Exact amounts belonged to that total, and weights no longer add up once someone has left:
+    # then the same people split equally fits a new one.
+    method = latest.split_method
+    if method == "exact" or len(people) != len(latest.shares):
+        method = "equal"
+    return {
+        "group_id": latest.group_id,
+        "group_name": latest.group_name,
+        "split_method": method,
+        "participants": [
+            {"member_id": member_id, "value": weight if method != "equal" else None}
+            for member_id, weight in people
+        ],
+        "because": {
+            "description": latest.description,
+            "occurred_on": latest.occurred_on.isoformat(),
+        },
     }
 
 
@@ -543,6 +607,13 @@ def _seen_view(s: Seen) -> dict[str, Any]:
 
 
 @dataclass(frozen=True)
+class SplitRequest:
+    group_id: UUID
+    split_method: splits.Method
+    participants: list[splits.Participant]
+
+
+@dataclass(frozen=True)
 class Edits:
     account_id: UUID
     kind: str | None
@@ -554,6 +625,7 @@ class Edits:
     pays_bill_id: UUID | None = None
     pays_bill_due_on: date | None = None  # the due date the card showed
     merchant_set: bool = False  # the user sent a merchant, even an empty one (cleared it)
+    split: SplitRequest | None = None
 
 
 def _lock_pending(db: Session, proposal_id: UUID) -> dict[str, Any]:
@@ -641,6 +713,8 @@ def confirm(db: Session, proposal_id: UUID, edits: Edits) -> dict[str, Any]:
 
     if edits.replace_hold_id is not None and edits.pays_bill_id is not None:
         raise InboxError(422, "A payment can settle a hold or pay a bill, not both.")
+    if edits.split is not None and edits.replace_hold_id is not None:
+        raise InboxError(422, "Split the final charge as new, not one that replaces a hold.")
     if edits.replace_hold_id is not None:
         if kind != "purchase":
             raise InboxError(422, "Only a purchase can replace a pending hold.")
@@ -676,13 +750,20 @@ def confirm(db: Session, proposal_id: UUID, edits: Edits) -> dict[str, Any]:
         paying_bill = edits.pays_bill_id is not None
         if paying_bill and kind not in MONEY_OUT:
             raise InboxError(422, "Only money going out can pay a bill.")
+        expense_id = None
+        if edits.split is not None:
+            if kind != "purchase" or pending or paying_bill:
+                raise InboxError(
+                    422, "Only a finished purchase can be split (not a hold or a bill payment)."
+                )
+            expense_id = _split(db, edits.split, amount, currency, merchant, day)
         txn_id = db.execute(
             text(
                 "insert into public.transactions (account_id, amount_minor, currency, kind,"
                 " merchant, category, occurred_at, source, status, original_amount_minor,"
-                " original_currency, excluded_from_spend)"
+                " original_currency, excluded_from_spend, expense_id)"
                 " values (:a, :amt, :cur, :k, :m, :c, coalesce(:at, now()), 'screenshot', :st,"
-                " :oa, :oc, :ex) returning id"
+                " :oa, :oc, :ex, :e) returning id"
             ),
             {
                 "a": account["id"],
@@ -697,6 +778,8 @@ def confirm(db: Session, proposal_id: UUID, edits: Edits) -> dict[str, Any]:
                 "oc": original[1] if original else None,
                 # A bill payment lowers the balance but is never everyday spending (D-016).
                 "ex": paying_bill,
+                # Split: only the user's share counts as their spending (SPEC §7.4).
+                "e": expense_id,
             },
         ).scalar_one()
         if edits.pays_bill_id is not None:
@@ -712,6 +795,33 @@ def confirm(db: Session, proposal_id: UUID, edits: Edits) -> dict[str, Any]:
     )
     _finish_upload(db, row["upload_id"])
     return {"status": "applied", "transaction_id": str(txn_id)}
+
+
+def _split(
+    db: Session, req: SplitRequest, amount: int, currency: str, merchant: str | None, day: date
+) -> UUID:
+    """The shared expense for a split screenshot: paid by the user's seat, in the account's
+    currency (the purchase links to it, so only their share counts as spending)."""
+    my_seat = db.execute(
+        text("select public.my_seat(:g)"), {"g": req.group_id}
+    ).scalar_one_or_none()
+    if my_seat is None:
+        raise InboxError(404, "That group isn't available to you.")
+    data = splits.ExpenseInput(
+        description=(merchant or "Shared purchase")[:120],
+        total_minor=amount,
+        refund=False,
+        currency=currency,
+        payer_member_id=my_seat,
+        split_method=req.split_method,
+        participants=req.participants,
+        occurred_on=day,
+    )
+    try:
+        made = splits.create_expense(db, req.group_id, data, payer_must_be_me=True)
+    except splits.SplitsError as error:
+        raise InboxError(error.status, error.message) from None
+    return UUID(made["id"])
 
 
 def _pay_bill_with(

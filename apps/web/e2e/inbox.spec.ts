@@ -187,12 +187,12 @@ test("Android's share sheet hands the screenshot to the inbox and keeps nothing"
   test.skip(info.project.name !== "desktop", "service workers behave the same on both sizes");
   const me = await freshPerson(request);
   await signInAs(page, me);
-  await page.evaluate(async () => {
-    await navigator.serviceWorker.ready;
-    if (!navigator.serviceWorker.controller) {
-      await new Promise((resolve) => navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true }));
-    }
-  });
+  // Wait until the worker controls this page. Its takeover (clients.claim) can miss a page that
+  // was still loading; a page loaded after the worker is active is always controlled, so reload
+  // once if needed (as a real phone's next visit would be).
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  if (!(await page.evaluate(() => navigator.serviceWorker.controller !== null))) await page.reload();
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null), { timeout: 10_000 }).toBe(true);
   const bytes = readFileSync(path.join(SHOTS, "r01-refund-detail.png")).toString("base64");
   // What the share sheet does: POST the file to the manifest's share_target action.
   const landed = await page.evaluate(async (b64) => {

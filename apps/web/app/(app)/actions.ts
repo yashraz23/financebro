@@ -1,22 +1,12 @@
 "use server";
 
-// Server actions call the API with the signed-in user's token. proxy.ts doesn't cover Server
-// Functions, so each one checks the session itself (Next.js 16 docs).
+// Server actions call the API with the signed-in user's token (lib/with-session.ts checks the
+// session in each one: proxy.ts doesn't cover Server Functions).
 import { refresh } from "next/cache";
-import { ApiError, apiDelete, apiPatch, apiPost, type Runway } from "@/lib/api";
-import { getSignedIn } from "@/lib/supabase/server";
+import { apiDelete, apiPatch, apiPost, type Runway } from "@/lib/api";
+import { withSession, type ActionResult } from "@/lib/with-session";
 
-export type ActionResult<T = null> = { ok: true; data: T } | { ok: false; error: string };
-
-async function withSession<T>(run: (token: string) => Promise<T>): Promise<ActionResult<T>> {
-  const session = await getSignedIn();
-  if (!session) return { ok: false, error: "Your session has ended. Sign in again." };
-  try {
-    return { ok: true, data: await run(session.accessToken) };
-  } catch (error) {
-    return { ok: false, error: error instanceof ApiError ? error.message : "Something went wrong." };
-  }
-}
+export type { ActionResult };
 
 export async function whatIf(amountMinor: number, date: string): Promise<ActionResult<Runway>> {
   return withSession((token) => apiPost<Runway>("/runway/what-if", token, { amount_minor: amountMinor, date }));
@@ -108,6 +98,11 @@ export type ConfirmInput = {
   replace_hold_id?: string;
   pays_bill_id?: string;
   pays_bill_due_on?: string;
+  split?: {
+    group_id: string;
+    split_method: "equal" | "exact" | "percent" | "shares";
+    participants: { member_id: string; value: number | null }[];
+  };
 };
 
 export async function confirmProposal(

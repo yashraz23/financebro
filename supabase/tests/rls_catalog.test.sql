@@ -91,6 +91,34 @@ select is_empty(
   'anon cannot execute any SECURITY DEFINER function'
 );
 
+select is_empty(
+  $$ select p.proname from pg_proc p
+     where p.pronamespace = 'public'::regnamespace and p.prosecdef
+       and has_function_privilege('service_role', p.oid, 'EXECUTE') $$,
+  'the secret key cannot execute any SECURITY DEFINER function'
+);
+-- They rely on their owner bypassing row-level security (tables force it). Check this on the
+-- hosted project too (docs/DEPLOY.md).
+select is_empty(
+  $$ select p.proname from pg_proc p join pg_roles r on r.oid = p.proowner
+     where p.pronamespace = 'public'::regnamespace and p.prosecdef
+       and not (r.rolbypassrls or r.rolsuper) $$,
+  'every SECURITY DEFINER function is owned by a role that bypasses row-level security'
+);
+-- Trigger functions and internal helpers are not callable by signed-in users at all.
+select is_empty(
+  $$ select p.proname from pg_proc p
+     where p.pronamespace = 'public'::regnamespace and p.prosecdef
+       and p.prorettype = 'trigger'::regtype
+       and has_function_privilege('authenticated', p.oid, 'EXECUTE') $$,
+  'signed-in users cannot call trigger functions directly'
+);
+select ok(
+  not has_function_privilege('authenticated', 'public.purge_group(uuid)', 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.write_activity(uuid, uuid, text, jsonb, uuid, uuid, uuid, uuid)', 'EXECUTE'),
+  'signed-in users cannot purge a group or write history directly'
+);
+
 -- pgvector is available for later milestones.
 select lives_ok($$ select '[1,2,3]'::extensions.vector $$, 'pgvector is installed');
 

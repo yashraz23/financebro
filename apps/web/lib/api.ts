@@ -145,6 +145,7 @@ async function call<T>(method: string, path: string, accessToken: string, body?:
 export const apiGet = <T>(path: string, token: string) => call<T>("GET", path, token);
 export const apiPost = <T>(path: string, token: string, body: unknown) => call<T>("POST", path, token, body);
 export const apiDelete = (path: string, token: string) => call<void>("DELETE", path, token);
+export const apiDeleteFor = <T>(path: string, token: string) => call<T>("DELETE", path, token);
 export const apiPatch = <T>(path: string, token: string, body: unknown) => call<T>("PATCH", path, token, body);
 
 // ---- Inbox (SPEC §7.1) -------------------------------------------------------------------------
@@ -184,6 +185,7 @@ export type InboxProposal = {
     currency: string;
     preselect: boolean;
   } | null;
+  split_suggestion: SplitSuggestion | null;
 };
 
 export type InboxUpload = {
@@ -213,4 +215,160 @@ export type Inbox = {
   accounts: Account[];
   uploads: InboxUpload[];
   old_holds: OldHold[];
+  split_groups: SplitTarget[];
+};
+
+// ---- Splits (SPEC §7.2) ------------------------------------------------------------------------
+
+export type SplitMethod = "equal" | "exact" | "percent" | "shares";
+export type MemberStatus = "you" | "joined" | "guest" | "left";
+export type GroupKind = "roommates" | "couple" | "family" | "trip" | "event" | "other";
+
+export type CurrencyAmount = { currency: string; net_minor: number; open?: boolean };
+
+export type GroupSummary = {
+  id: string;
+  name: string;
+  kind: GroupKind;
+  role: "owner" | "member";
+  seats: number;
+  my_balances: CurrencyAmount[];
+};
+
+export type GroupList = { groups: GroupSummary[]; totals: CurrencyAmount[] };
+
+export type Member = {
+  id: string;
+  display_name: string;
+  position: number;
+  role: "owner" | "member";
+  status: MemberStatus;
+  has_open_invite: boolean;
+};
+
+export type Debt = { from_member_id: string; to_member_id: string; amount_minor: number };
+
+export type GroupBalance = {
+  currency: string;
+  nets: { member_id: string; net_minor: number }[];
+  debts: Debt[];
+  settled: boolean; // nobody pays anybody in this view
+  even: boolean; // everyone's overall balance is 0 (payments may remain with Simplify off)
+};
+
+export type Share = { member_id: string; amount_minor: number; weight: number | null };
+
+export type GroupExpense = {
+  id: string;
+  description: string;
+  total_minor: number;
+  currency: string;
+  occurred_on: string;
+  payer_member_id: string;
+  split_method: SplitMethod;
+  shares: Share[];
+  added_by_member_id: string | null;
+  repeat: boolean;
+  my_effect_minor: number;
+  can_edit: boolean;
+};
+
+export type GroupSettlement = {
+  id: string;
+  from_member_id: string;
+  to_member_id: string;
+  amount_minor: number;
+  currency: string;
+  method_note: string | null;
+  occurred_on: string;
+  status: "recorded" | "disputed";
+  disputed_by_member_id: string | null;
+  recorded_by_member_id: string | null;
+  can_delete: boolean;
+  can_dispute: boolean;
+  can_withdraw: boolean;
+};
+
+export type GroupRepeat = {
+  id: string;
+  description: string;
+  total_minor: number;
+  currency: string;
+  freq: "weekly" | "biweekly" | "monthly";
+  anchor_date: string;
+  payer_member_id: string;
+  last_posted_on: string | null;
+  can_stop: boolean;
+};
+
+export type ActivityAction =
+  | "group_created" | "group_renamed" | "simplify_on" | "simplify_off"
+  | "member_added" | "member_joined" | "member_left" | "member_removed" | "member_renamed"
+  | "member_role" | "member_deleted"
+  | "expense_added" | "expense_edited" | "expense_deleted"
+  | "settlement_recorded" | "settlement_disputed" | "settlement_undisputed" | "settlement_deleted"
+  | "repeat_added" | "repeat_stopped" | "repeat_posted";
+
+export type ExpenseSnapshot = {
+  description: string;
+  total_minor: number;
+  currency: string;
+  payer_member_id: string;
+  split_method: SplitMethod;
+  occurred_on: string;
+  deleted: boolean;
+  shares: Share[];
+};
+
+export type Activity = {
+  id: string;
+  at: string;
+  action: ActivityAction;
+  actor_member_id: string | null;
+  expense_id: string | null;
+  settlement_id: string | null;
+  member_id: string | null;
+  snapshot: Record<string, unknown>;
+  previous: ExpenseSnapshot | null;
+};
+
+export type Group = {
+  id: string;
+  name: string;
+  kind: GroupKind;
+  simplify_debts: boolean;
+  my_member_id: string;
+  is_owner: boolean;
+  members: Member[];
+  balances: GroupBalance[];
+  expenses: GroupExpense[];
+  settlements: GroupSettlement[];
+  repeats: GroupRepeat[];
+  activity: Activity[];
+  default_currency: string | null;
+};
+
+export type InvitePreview = {
+  state: "ok" | "member";
+  group_id: string | null;
+  group_name: string | null;
+  seat_name: string | null;
+  inviter_name: string | null;
+  member_count: number | null;
+  expires_at: string | null;
+  needs_age_confirmation: boolean;
+};
+
+export type SplitTarget = {
+  id: string;
+  name: string;
+  members: { id: string; display_name: string; status: MemberStatus }[];
+};
+
+export type SplitSuggestion = {
+  group_id: string;
+  group_name: string;
+  split_method: SplitMethod;
+  participants: { member_id: string; value: number | null }[];
+  because: { description: string; occurred_on: string };
 };

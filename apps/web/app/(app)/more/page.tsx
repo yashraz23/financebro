@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
+import { SignOutForm } from "@/components/sign-out-form";
 import { ApiError, apiGet, type Account, type Profile } from "@/lib/api";
 import { getSignedIn } from "@/lib/supabase/server";
 import { AccountForm } from "./account-form";
@@ -73,11 +74,7 @@ async function Accounts() {
         </ul>
       )}
       <AccountForm homeCurrency={profile.home_currency} />
-      <form action="/auth/signout" method="post">
-        <button type="submit" className="rounded-md border-2 border-current px-4 py-2 font-bold">
-          Sign out
-        </button>
-      </form>
+      <SignOutForm />
     </section>
   );
 }

@@ -75,6 +75,16 @@ insert into public.expense_shares (group_id, expense_id, member_id, amount_minor
   ('92000000-0000-4000-8000-000000000002', 'e2000000-0000-4000-8000-000000000002', '9c000000-0000-4000-8000-00000000000c', 4000);
 insert into public.settlements (group_id, created_by, from_member_id, to_member_id, amount_minor, currency, occurred_on) values
   ('91000000-0000-4000-8000-000000000001', '22222222-2222-4222-8222-222222222222', '9b000000-0000-4000-8000-00000000000b', '9a000000-0000-4000-8000-00000000000a', 3000, 'USD', current_date);
+-- Splits rows (M4): a repeat, an invite and history in A's group G1, and the same in C's G2.
+insert into public.recurring_expenses (id, group_id, created_by, payer_member_id, description, total_minor, currency, split_method, freq, anchor_date) values
+  ('7a000000-0000-4000-8000-000000000001', '91000000-0000-4000-8000-000000000001', '11111111-1111-4111-8111-111111111111', '9a000000-0000-4000-8000-00000000000a', 'Internet', 6000, 'USD', 'equal', 'monthly', current_date),
+  ('7c000000-0000-4000-8000-000000000002', '92000000-0000-4000-8000-000000000002', '33333333-3333-4333-8333-333333333333', '9c000000-0000-4000-8000-00000000000c', 'Van', 4000, 'USD', 'equal', 'weekly', current_date);
+insert into public.recurring_expense_shares (group_id, recurring_id, member_id, amount_minor) values
+  ('91000000-0000-4000-8000-000000000001', '7a000000-0000-4000-8000-000000000001', '9a000000-0000-4000-8000-00000000000a', 3000),
+  ('91000000-0000-4000-8000-000000000001', '7a000000-0000-4000-8000-000000000001', '9b000000-0000-4000-8000-00000000000b', 3000),
+  ('92000000-0000-4000-8000-000000000002', '7c000000-0000-4000-8000-000000000002', '9c000000-0000-4000-8000-00000000000c', 4000);
+insert into public.group_invites (group_id, created_by, member_id, token_hash) values
+  ('91000000-0000-4000-8000-000000000001', '11111111-1111-4111-8111-111111111111', '9d000000-0000-4000-8000-00000000000d', sha256('g1-guest'::bytea));
 -- G3: created by A, but B is its only member (A left or was removed). A must not see it.
 insert into public.groups (id, created_by, name, kind) values
   ('93000000-0000-4000-8000-000000000003', '11111111-1111-4111-8111-111111111111', 'B house', 'other');
@@ -98,6 +108,11 @@ select is((select count(*)::int from public.group_members), 3, 'A sees the 3 mem
 select results_eq('select description from public.expenses', $$ values ('Groceries') $$, 'A sees their group''s expenses, not C''s');
 select is((select count(*)::int from public.expense_shares), 3, 'A sees shares of their group only');
 select is((select count(*)::int from public.settlements), 1, 'A sees settlements of their group only');
+select results_eq('select description from public.recurring_expenses', $$ values ('Internet') $$, 'A sees their group''s repeats only');
+select is((select count(*)::int from public.recurring_expense_shares), 2, 'A sees their group''s repeat shares only');
+select is((select count(*)::int from public.group_invites), 1, 'A (an owner) sees their group''s open invite only');
+select is((select count(*)::int from public.group_activity where group_id <> '91000000-0000-4000-8000-000000000001'), 0, 'A sees only their own group''s history');
+select ok((select count(*) from public.group_activity) > 0, 'A sees their group''s history');
 
 select throws_ok(
   $$ insert into public.accounts (user_id, name, type, currency)
@@ -113,7 +128,11 @@ select is(public._test_affected($$ update public.accounts set name = 'hacked' wh
 select is(public._test_affected($$ update public.transactions set amount_minor = 0 where user_id = '22222222-2222-4222-8222-222222222222' $$), 0, 'A cannot change B''s transactions');
 select is(public._test_affected($$ delete from public.bills where user_id = '22222222-2222-4222-8222-222222222222' $$), 0, 'A cannot delete B''s bills');
 select is(public._test_affected($$ update public.profiles set buffer_minor = 1 where user_id = '22222222-2222-4222-8222-222222222222' $$), 0, 'A cannot change B''s profile');
-select is(public._test_affected($$ delete from public.expenses where id = 'e2000000-0000-4000-8000-000000000002' $$), 0, 'A cannot delete an expense in C''s group');
+select is(public._test_affected($$ update public.expenses set deleted_at = now() where id = 'e2000000-0000-4000-8000-000000000002' $$), 0, 'A cannot delete an expense in C''s group');
+select throws_ok(
+  $$ delete from public.expenses where id = 'e1000000-0000-4000-8000-000000000001' $$,
+  '42501', null, 'expenses are never hard-deleted, even by whoever added them (M4: history keeps them)'
+);
 select throws_ok(
   $$ truncate public.transactions $$, '42501', null, 'A cannot TRUNCATE (which would ignore RLS)'
 );
@@ -140,9 +159,8 @@ select throws_ok(
   '42501', null, 'an owner cannot bind a guest seat to another person'
 );
 select lives_ok(
-  $$ insert into public.group_members (group_id, display_name, position)
-     values ('91000000-0000-4000-8000-000000000001', 'New guest', 8) $$,
-  'an owner can still add a guest'
+  $$ select public.add_guest('91000000-0000-4000-8000-000000000001', 'New guest') $$,
+  'an owner can still add a guest (through add_guest since M4)'
 );
 select is(public._test_affected($$ update public.group_members set display_name = 'Guest P' where id = '9d000000-0000-4000-8000-00000000000d' $$), 1, 'an owner can still rename a seat');
 select throws_ok(
@@ -167,6 +185,7 @@ select is(public._test_affected($$ delete from public.upload_images where upload
 select results_eq('select name from public.bills', $$ values ('Phone') $$, 'B does not see A''s bills');
 select results_eq('select name from public.incomes', $$ values ('Pension') $$, 'B does not see A''s incomes');
 select results_eq('select description from public.expenses', $$ values ('Groceries') $$, 'B sees the shared group expense');
+select is((select count(*)::int from public.group_invites), 0, 'B (not an owner) sees no invites, even in their own group');
 select is(public._test_affected($$ update public.expenses set total_minor = 1 where id = 'e1000000-0000-4000-8000-000000000001' $$), 0, 'B cannot change an expense A added');
 select throws_ok(
   $$ insert into public.group_members (group_id, display_name, position)
@@ -187,6 +206,9 @@ select set_config('request.jwt.claims', '{"sub":"33333333-3333-4333-8333-3333333
 select results_eq('select description from public.expenses', $$ values ('Fuel') $$, 'C sees only their own group''s expense');
 select is((select count(*)::int from public.group_members where group_id = '91000000-0000-4000-8000-000000000001'), 0, 'C cannot see A''s group members');
 select is((select count(*)::int from public.settlements), 0, 'C cannot see A''s group settlements');
+select results_eq('select description from public.recurring_expenses', $$ values ('Van') $$, 'C sees only their own group''s repeat');
+select is((select count(*)::int from public.group_invites), 0, 'C cannot see A''s invites');
+select is((select count(*)::int from public.group_activity where group_id = '91000000-0000-4000-8000-000000000001'), 0, 'C cannot see A''s group history');
 select is((select count(*)::int from public.accounts), 0, 'C sees no one else''s accounts');
 
 -- ===== With no login (anon) =====

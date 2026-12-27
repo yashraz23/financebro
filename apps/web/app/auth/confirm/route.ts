@@ -15,7 +15,8 @@ export async function GET(request: NextRequest) {
     const supabase = await createClient();
     const { error } = await supabase.auth.verifyOtp({ type, token_hash: tokenHash });
     if (!error) {
-      target.pathname = "/";
+      // /auth/continue returns to an invite this browser was holding, else the Runway.
+      target.pathname = "/auth/continue";
       return NextResponse.redirect(target);
     }
   }

@@ -3,8 +3,11 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { supabasePublishableKey, supabaseUrl } from "@/lib/env";
+import { safeNext } from "@/lib/safe-next";
 
 const PUBLIC_PATHS = ["/login", "/auth/"];
+// /join must load signed out so it can keep the invite (from the link's #fragment) before sign-in.
+const PUBLIC_EXACT = ["/join"];
 
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
@@ -27,17 +30,19 @@ export async function proxy(request: NextRequest) {
   const { data } = await supabase.auth.getClaims();
   const signedIn = Boolean(data?.claims);
   const path = request.nextUrl.pathname;
-  const isPublic = PUBLIC_PATHS.some((p) => path === p || path.startsWith(p));
+  const isPublic = PUBLIC_EXACT.includes(path) || PUBLIC_PATHS.some((p) => path === p || path.startsWith(p));
 
   if (!signedIn && !isPublic) {
     const url = request.nextUrl.clone();
+    const back = safeNext(path, request.nextUrl.origin);
     url.pathname = "/login";
-    url.search = "";
+    url.search = back ? `?next=${encodeURIComponent(back)}` : "";
     return NextResponse.redirect(url);
   }
   if (signedIn && path === "/login") {
     const url = request.nextUrl.clone();
-    url.pathname = "/";
+    url.pathname = safeNext(request.nextUrl.searchParams.get("next"), request.nextUrl.origin) ?? "/";
+    url.search = "";
     return NextResponse.redirect(url);
   }
   return response;

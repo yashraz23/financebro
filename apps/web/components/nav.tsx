@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Suspense } from "react";
 
 // SPEC §8: bottom bar on phones, side bar on desktop.
 const ITEMS = [
@@ -12,9 +13,22 @@ const ITEMS = [
   { href: "/more", label: "More" },
 ];
 
+// The current path is request data on dynamic routes (like a group page), so it is read inside
+// Suspense; until then the bar shows with nothing highlighted.
 export function Nav({ appName }: { appName: string }) {
-  const path = usePathname();
-  const active = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
+  return (
+    <Suspense fallback={<NavBar appName={appName} path={null} />}>
+      <NavWithPath appName={appName} />
+    </Suspense>
+  );
+}
+
+function NavWithPath({ appName }: { appName: string }) {
+  return <NavBar appName={appName} path={usePathname()} />;
+}
+
+function NavBar({ appName, path }: { appName: string; path: string | null }) {
+  const active = (href: string) => path !== null && (href === "/" ? path === "/" : path.startsWith(href));
   return (
     <nav
       aria-label="Main"

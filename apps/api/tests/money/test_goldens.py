@@ -18,7 +18,16 @@ from money.fx import convert
 from money.ledger import Account, Snapshot, Txn, balance, card_bill_amount, spending_total
 from money.proposals import LedgerState, Proposal, apply
 from money.schedule import occurrences, parse_rule
-from money.simplify import Payment, net_balances, simplify
+from money.simplify import (
+    Expense,
+    Payment,
+    Settlement,
+    member_effect,
+    net_balances,
+    pairwise_debts,
+    simplify,
+    totals_by_currency,
+)
 from money.spend_rate import cautious_daily_spend, daily_spend
 from money.splits import split_equal, split_shares
 
@@ -48,6 +57,59 @@ def test_zero_and_three_decimal_currencies_split_the_same_way() -> None:
 def test_a_owes_b_and_b_owes_c_simplifies_to_a_pays_c() -> None:
     net = net_balances([("A", "B", 2000), ("B", "C", 2000)])
     assert simplify(net) == [Payment("A", "C", 2000)]
+
+
+# ---- Pairwise debts (docs/money-core.md, M4) -------------------------------------------------
+
+DINNER = Expense("A", "USD", 9000, {"A": 3000, "B": 3000, "C": 3000})
+TAXI = Expense("B", "USD", 3000, {"A": 1500, "B": 1500})
+
+
+def test_pairwise_one_payer_three_ways() -> None:
+    assert pairwise_debts([DINNER]) == {"USD": [Payment("B", "A", 3000), Payment("C", "A", 3000)]}
+
+
+def test_pairwise_debts_net_within_a_pair() -> None:
+    assert pairwise_debts([DINNER, TAXI]) == {
+        "USD": [Payment("B", "A", 1500), Payment("C", "A", 3000)]
+    }
+
+
+def test_pairwise_settlement_pays_down_a_debt() -> None:
+    paid = Settlement("C", "A", 3000, "USD")
+    assert pairwise_debts([DINNER, TAXI], [paid]) == {"USD": [Payment("B", "A", 1500)]}
+
+
+def test_pairwise_overpaying_flips_the_debt() -> None:
+    paid = Settlement("B", "A", 2000, "USD")
+    assert pairwise_debts([DINNER, TAXI], [paid]) == {
+        "USD": [Payment("A", "B", 500), Payment("C", "A", 3000)]
+    }
+
+
+def test_pairwise_refund_reverses_the_debt() -> None:
+    refund = Expense("A", "USD", -3000, {"A": -1500, "B": -1500})
+    assert pairwise_debts([refund]) == {"USD": [Payment("A", "B", 1500)]}
+
+
+def test_pairwise_never_nets_two_currencies() -> None:
+    eur = Expense("B", "EUR", 2000, {"A": 1000, "B": 1000})
+    assert pairwise_debts([DINNER, eur]) == {
+        "USD": [Payment("B", "A", 3000), Payment("C", "A", 3000)],
+        "EUR": [Payment("A", "B", 1000)],
+    }
+
+
+def test_member_effect_says_who_lent_and_who_owes() -> None:
+    assert [member_effect(DINNER, m) for m in ("A", "B", "D")] == [6000, -3000, 0]
+    refund = Expense("A", "USD", -3000, {"A": -1500, "B": -1500})
+    assert [member_effect(refund, m) for m in ("A", "B")] == [-1500, 1500]
+
+
+def test_totals_by_currency_never_mixes_currencies() -> None:
+    totals = totals_by_currency([("USD", 500), ("eur", -200), ("USD", -700)])
+    assert totals == {"USD": -200, "EUR": -200}
+    assert list(totals) == ["USD", "EUR"]
 
 
 # ---- Forecast (SPEC §10) ---------------------------------------------------------------------
