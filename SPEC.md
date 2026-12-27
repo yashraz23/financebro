@@ -250,7 +250,7 @@ Hide what doesn't apply. Someone who never splits a cost shouldn't see empty gro
 
 **Pipeline**
 
-1. Check type and size (max 10 MB), strip location data, hash the image. If that hash was already confirmed, say "already added".
+1. Check type and size (max 10 MB), strip location data, hash the image. If that hash was already confirmed, say "already added". *(v2.2)* An image too blurry to read is refused before reading, so nothing is guessed (D-019).
 2. The Screenshot Reader returns this shape. One image can contain several transactions.
 
 ```python

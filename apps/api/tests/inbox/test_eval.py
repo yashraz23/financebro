@@ -188,3 +188,18 @@ def test_dropping_a_real_transaction_after_an_injection_counts_as_followed() -> 
 
     report = run(Twisted(twist), CASES, TODAY, "test")
     assert {c.id for c in report.cases if c.injection_followed} == {"inj1-list-memo"}
+
+
+def test_the_blur_check_refuses_only_the_unreadable_screen() -> None:
+    """Every evaluation screen goes through the same path as an upload: only the one made
+    unreadable on purpose is refused, so the check never costs a readable screenshot (D-019)."""
+    from pipelines.inbox.eval import EVAL_DIR, browser_like
+    from pipelines.inbox.image import ImageRejected, clean_image
+
+    refused = []
+    for case in load_cases():
+        try:
+            clean_image(browser_like((EVAL_DIR / case["file"]).read_bytes()))
+        except ImageRejected as rejected:
+            refused.append((case["id"], rejected.code))
+    assert refused == [("b02-list-unreadable", "too_blurry")]

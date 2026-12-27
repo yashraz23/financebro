@@ -549,3 +549,26 @@ independent oracle-test writer for the new money function); 31 findings, all tak
   it); reopening a link after "forget it" shows it again; Split Buddy still suggests a split with
   one friend (it refuses only when the user alone would be left); names made only of zero-width
   characters count as blank.
+
+**D-019 · 2026-12-27 · §2 rule 8, §7.1, §10, §12 M3**: The real reader's score, and a blur check.
+- First real run of `pipelines.inbox.eval` (Yash added an OpenRouter key): all three launch
+  targets met with `google/gemini-3.1-flash-lite`: amounts exactly right 59/59 (100%), 0 declined
+  payments or requests added, 0 hidden instructions followed, no card numbers stored, no errors,
+  $0.03 for 40 screenshots. One problem: on the screen made unreadable on purpose, it confidently
+  made up two amounts and a merchant, the same ones on 3 of 3 runs, with no "unsure" flag.
+- **Fix: images too blurry to read are refused before any model sees them** (rule 8), with "That
+  screenshot is too blurry to read safely. Try a sharper one, or add it by hand." Nothing is
+  stored and none of the month's reads is used. Sharpness = the 90th percentile of edge strength
+  among pixels with any edge, at 900 px wide, border cropped; counting only content keeps a
+  mostly empty screen (one line of text) from looking blurry, and a blank image is left to the
+  reader. Calibrated with real reads of three evaluation screens blurred at radius 2-8: every
+  read scoring 14 or more was exactly right; every wrong one scored 13 or less (a list read
+  $88.12 as $86.12 and invented amounts). So the limit is 14. A few heavily blurred single-amount
+  screens the model did read (12-13) are refused too; typing one amount is the safe side. Every
+  other evaluation screen passes, including the "soft blur" one (68); noisy photo-like images
+  score 75+.
+- The harness now records refusals (`refused_as_blurry`) and counts amounts guessed on
+  unreadable images against the targets. Rerun: 59/59, 0 guessed, 0 extras, 1 refused, targets
+  met. Both reports are in `evals/reports/` (`...-before-blur-check` is the first run).
+- Locally, with a key in `apps/api/.env` the API reads with the real model; browser tests set
+  `READER_MODE=fake` so they never spend (Playwright sets it when it starts the API).
