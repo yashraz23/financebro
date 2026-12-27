@@ -183,6 +183,18 @@ test("files that can't be screenshots are refused before upload", async ({ page,
   await expect(notice(page)).toContainText("isn't an image");
 });
 
+test("a screenshot too blurry to read is refused before anything is read", async ({ page, request }) => {
+  const me = await freshPerson(request);
+  await signInAs(page, me);
+  await page.waitForLoadState("networkidle");
+  // b02 is unreadable on purpose: the reader would make up amounts, so nothing is read (rule 8).
+  await page.getByLabel("Choose a screenshot").setInputFiles(path.join(SHOTS, "b02-list-unreadable.png"));
+  await expect(notice(page)).toContainText("too blurry to read", { timeout: 30_000 });
+  const inbox = await (await request.get(`${API}/inbox`, { headers: { Authorization: `Bearer ${me.token}` } })).json();
+  expect(inbox.uploads).toEqual([]);
+  expect(inbox.allowance.used).toBe(0); // a refusal costs none of the month's reads
+});
+
 test("Android's share sheet hands the screenshot to the inbox and keeps nothing", async ({ page, request }, info) => {
   test.skip(info.project.name !== "desktop", "service workers behave the same on both sizes");
   const me = await freshPerson(request);

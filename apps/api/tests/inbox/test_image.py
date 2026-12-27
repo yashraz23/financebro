@@ -164,3 +164,45 @@ def test_rejection_messages_never_echo_the_file() -> None:
     with pytest.raises(ImageRejected) as caught:
         clean_image(b"not an image " + SECRET.encode())
     assert SECRET not in str(caught.value)
+
+
+# ---- Too blurry to read (SPEC §2 rule 8; DECISIONS D-019) -------------------------------------
+
+
+def _text_png(size: tuple[int, int] = (1170, 2532), lines: int = 12, blur: float = 0) -> bytes:
+    from PIL import ImageDraw, ImageFilter, ImageFont
+
+    image = Image.new("RGB", size, "white")
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default(size=44)
+    for i in range(lines):
+        draw.text((60, 200 + i * 90), f"Corner Cafe   -$23.4{i}", fill="black", font=font)
+    if blur:
+        image = image.filter(ImageFilter.GaussianBlur(blur))
+    out = io.BytesIO()
+    image.save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_sharp_text_is_read_and_heavily_blurred_text_is_refused() -> None:
+    from pipelines.inbox.image import BLUR_LIMIT, sharpness
+
+    sharp = clean_image(_text_png())
+    assert (sharpness(sharp.jpeg) or 0) > 100
+    with pytest.raises(ImageRejected) as refused:
+        clean_image(_text_png(blur=12))
+    assert refused.value.code == "too_blurry"
+    assert "too blurry" in str(refused.value)
+    assert BLUR_LIMIT == 14
+
+
+def test_a_mostly_empty_but_sharp_screen_is_not_called_blurry() -> None:
+    cleaned = clean_image(_text_png(lines=1))  # one line of text on a whole phone screen
+    assert cleaned.width == 1170
+
+
+def test_an_image_with_nothing_on_it_is_left_to_the_reader() -> None:
+    from pipelines.inbox.image import sharpness
+
+    blank = clean_image(_png(size=(1170, 2532)))
+    assert sharpness(blank.jpeg) is None  # no content: the reader says it isn't financial
