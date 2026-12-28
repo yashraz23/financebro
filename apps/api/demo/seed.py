@@ -112,7 +112,10 @@ def _write(conn: Connection, user_id: uuid.UUID, data: DemoData) -> None:
     if profile:
         sets = ", ".join(f"{k} = :{k}" for k in profile)
         conn.execute(
-            text(f"update public.profiles set {sets}, age_confirmed_at = :now where user_id = :u"),  # noqa: S608
+            text(
+                f"update public.profiles set {sets}, age_confirmed_at = :now, is_demo = true"  # noqa: S608
+                " where user_id = :u"
+            ),
             {**profile, "now": datetime.now(UTC), "u": str(user_id)},
         )
     for table, rows in data.tables():

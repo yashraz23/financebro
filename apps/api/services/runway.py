@@ -61,6 +61,7 @@ class BillRow:
     repeat_rule: Mapping[str, Any] | None
     paid_dates: frozenset[date] = field(default_factory=frozenset)
     account_id: str | None = None  # the account it is paid from; null = the main cash line
+    autopay: bool = False
 
 
 @dataclass(frozen=True)
@@ -228,10 +229,14 @@ def build_runway(inputs: RunwayInputs, extra: tuple[int, date] | None = None) ->
             row = names[bill_id]
             if not isinstance(row, BillRow):
                 continue
+            # The real due date (an overdue bill sits on day 1, but was due earlier).
+            parts = bill.ref.split("@")
+            due_on = row.next_due_on if parts[1] == "overdue" else date.fromisoformat(parts[1])
             out.append(
                 {
                     "day": bill.day,
                     "date": (today + timedelta(days=bill.day)).isoformat(),
+                    "due_on": due_on.isoformat(),
                     "bill_id": bill_id,
                     "name": row.name,
                     "type": row.type,
@@ -436,11 +441,12 @@ def load_inputs(db: Session, now: datetime) -> RunwayInputs:
             r["repeat_rule"],
             frozenset(paid.get(str(r["id"]), set())),
             str(r["account_id"]) if r["account_id"] else None,
+            bool(r["autopay"]),
         )
         for r in db.execute(
             text(
                 "select id, name, type, amount_minor, amount_is_estimate, currency, next_due_on,"
-                " repeat_rule, account_id from public.bills where archived_at is null"
+                " repeat_rule, account_id, autopay from public.bills where archived_at is null"
             )
         ).mappings()
     ]

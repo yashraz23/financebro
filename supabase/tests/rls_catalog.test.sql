@@ -72,8 +72,21 @@ select is(
      join pg_roles b on b.oid = m.roleid
      join pg_roles r on r.oid = m.member
     where r.rolname = 'api_user'),
-  array['authenticated'],
-  'api_user is a member of authenticated only'
+  array['authenticated', 'night_watch'],
+  'api_user is a member of authenticated and the Night Watch job role only'
+);
+select is(
+  (select rolcanlogin or rolbypassrls or rolsuper from pg_roles where rolname = 'night_watch'), false,
+  'night_watch cannot log in or bypass row-level security'
+);
+select is_empty(
+  $$ select c.relname from pg_class c
+     where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
+       and c.relname not in ('alerts', 'alert_state', 'night_watch_runs', 'push_days',
+                             'push_subscriptions', 'calendar_sources')
+       and (has_table_privilege('night_watch', c.oid, 'INSERT, UPDATE, DELETE')
+            and not has_table_privilege('authenticated', c.oid, 'INSERT, UPDATE, DELETE')) $$,
+  'night_watch writes nothing a signed-in user cannot, outside its own tables'
 );
 
 -- SECURITY DEFINER functions pin search_path and are not callable by anon.

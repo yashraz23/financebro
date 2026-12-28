@@ -27,9 +27,22 @@ roles:
     max_tokens: 2000
     temperature: 0
   writer:
+    # Night Watch notices (M5): phrases placeholders only, never sees names or numbers (D-020).
+    # Uses OPENROUTER_API_KEY_STRICT; never Google Vertex (its Safety Retention is the reader's
+    # exception only, D-012).
     model: qwen/qwen3.8-27b
     max_tokens: 1000
+    temperature: 0.3
     reasoning: { effort: none }
+    provider: { ignore: [google-vertex] }
+  spotter:
+    # Bill Spotter (M5): says whether a calendar event is a bill, and its type. Nothing else:
+    # names, amounts and dates come from the event itself (D-020).
+    model: qwen/qwen3.8-27b
+    max_tokens: 2000
+    temperature: 0
+    reasoning: { effort: none }
+    provider: { ignore: [google-vertex] }
   judge:
     model: openai/gpt-oss-120b    # reasoning is mandatory for this model; "none" is rejected
     max_tokens: 4000
