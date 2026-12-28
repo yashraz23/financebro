@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import { ApiError, apiGet, type Bill, type Profile } from "@/lib/api";
+import { ApiError, apiGet, type Bill, type BillSuggestion, type CalendarStatus, type Profile } from "@/lib/api";
 import { getSignedIn } from "@/lib/supabase/server";
 import { BillForm, BillList } from "./bill-form";
+import { CalendarImportSection, SuggestedBills } from "./suggestions";
 
 export const metadata: Metadata = { title: "Bills" };
 
@@ -23,10 +24,14 @@ async function BillsSection() {
   if (!session) redirect("/login");
   let bills: Bill[];
   let profile: Profile;
+  let suggestions: BillSuggestion[];
+  let calendar: CalendarStatus;
   try {
-    [bills, profile] = await Promise.all([
+    [bills, profile, suggestions, calendar] = await Promise.all([
       apiGet<Bill[]>("/bills", session.accessToken),
       apiGet<Profile>("/me", session.accessToken),
+      apiGet<BillSuggestion[]>("/bills/suggestions", session.accessToken),
+      apiGet<CalendarStatus>("/calendar", session.accessToken),
     ]);
   } catch (error) {
     return <p role="alert">{error instanceof ApiError ? error.message : "Something went wrong."}</p>;
@@ -34,8 +39,10 @@ async function BillsSection() {
   const currency = profile.home_currency ?? bills[0]?.currency ?? null;
   return (
     <>
+      <SuggestedBills suggestions={suggestions} home={profile.home_currency ?? null} />
       <BillList bills={bills} />
       {currency ? <BillForm currency={currency} /> : <p>Choose your currency first, from the Runway.</p>}
+      <CalendarImportSection status={calendar} />
     </>
   );
 }

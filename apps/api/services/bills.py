@@ -6,6 +6,7 @@ confirmed screenshot of the payment, and is linked instead, so it is never count
 the current due date moves the bill to its next unpaid date.
 """
 
+import json
 from datetime import date, timedelta
 from typing import Any
 from uuid import UUID
@@ -154,3 +155,46 @@ def _record_payment(db: Session, bill: Any, due_on: date) -> UUID | None:
         },
     ).scalar_one()
     return txn_id
+
+
+# ---- Adding a bill (typed in, onboarding, or a confirmed suggestion: one path) ---------------
+
+
+def repeat_rule(repeat: str, anchor: date) -> dict[str, Any] | None:
+    if repeat == "once":
+        return None
+    if repeat == "yearly":
+        rule: dict[str, Any] = {"freq": "yearly", "dates": [anchor.strftime("%m-%d")]}
+    else:
+        rule = {"freq": repeat, "interval": 1, "anchor_date": anchor.isoformat()}
+    parse_rule(rule)  # the money core must be able to read whatever we store
+    return rule
+
+
+def insert_bill(db: Session, currency: str, bill: dict[str, Any], account_id: str | None) -> UUID:
+    """`bill`: name, amount_minor, type, repeat, due_on (already validated)."""
+    rule = repeat_rule(bill["repeat"], bill["due_on"])
+    bill_id: UUID = db.execute(
+        text(
+            "insert into public.bills (name, amount_minor, currency, type, repeat_rule,"
+            " next_due_on, account_id)"
+            " values (:n, :amt, :cur, :type, cast(:rule as jsonb), :due, :acct) returning id"
+        ),
+        {
+            "n": bill["name"],
+            "amt": bill["amount_minor"],
+            "cur": currency,
+            "type": bill["type"],
+            "rule": None if rule is None else json.dumps(rule),
+            "due": bill["due_on"],
+            "acct": account_id,
+        },
+    ).scalar_one()
+    db.execute(
+        text(
+            "insert into public.bill_occurrences (bill_id, due_on, amount_minor, currency, status)"
+            " values (:b, :due, :amt, :cur, 'due')"
+        ),
+        {"b": bill_id, "due": bill["due_on"], "amt": bill["amount_minor"], "cur": currency},
+    )
+    return bill_id

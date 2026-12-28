@@ -9,7 +9,18 @@ from fastapi.responses import JSONResponse
 
 from core.brand import brand
 from core.config import get_settings
-from routes import accounts, entries, health, inbox, jobs, me, notifications, runway, splits
+from routes import (
+    accounts,
+    calendar,
+    entries,
+    health,
+    inbox,
+    jobs,
+    me,
+    notifications,
+    runway,
+    splits,
+)
 
 
 async def validation_error(_: Request, exc: Exception) -> JSONResponse:
@@ -41,6 +52,7 @@ def create_app() -> FastAPI:
     app.include_router(splits.router)
     app.include_router(notifications.router)
     app.include_router(jobs.router)
+    app.include_router(calendar.router)
     return app
 
 

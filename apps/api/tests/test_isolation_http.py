@@ -44,6 +44,7 @@ class User:
     repeat_id: str
     alert_id: str
     subscription_id: str
+    suggestion_id: str
 
 
 def _admin_headers() -> dict[str, str]:
@@ -189,6 +190,16 @@ def _make_user(label: str) -> User:
             ),
             {"u": user_id, "h": uuid.uuid4().bytes * 2},
         ).scalar_one()
+        # A suggested bill (calendar or repeat charge).
+        suggestion_id = conn.execute(
+            text(
+                "insert into public.proposals (user_id, kind, payload, source_lane, dedupe_key)"
+                ' values (:u, \'add_bill\', \'{"name": "Rent", "due_on": "2027-01-01",'
+                ' "repeat": "monthly", "source": "calendar"}\', \'night_watch\','
+                " 'cal:iso') returning id"
+            ),
+            {"u": user_id},
+        ).scalar_one()
     token = httpx.post(
         f"{s.supabase_url}/auth/v1/token?grant_type=password",
         headers={"apikey": s.supabase_secret_key},
@@ -212,6 +223,7 @@ def _make_user(label: str) -> User:
         str(repeat_id),
         str(alert_id),
         str(subscription_id),
+        str(suggestion_id),
     )
 
 
@@ -266,6 +278,7 @@ OTHER_USERS_ID: dict[str, Callable[[User], str]] = {
     "repeat_id": lambda u: u.repeat_id,
     "alert_id": lambda u: u.alert_id,
     "subscription_id": lambda u: u.subscription_id,
+    "suggestion_id": lambda u: u.suggestion_id,
 }
 
 _TODAY = date.today().isoformat()
@@ -281,6 +294,7 @@ _EXPENSE: dict[str, object] = {
 # A valid body for every id route that takes one, so the test proves 404 (not just a 422).
 SAMPLE_BODIES: dict[tuple[str, str], dict[str, object]] = {
     ("POST", "/bills/{bill_id}/paid"): {"due_on": "2027-01-01"},
+    ("POST", "/bills/suggestions/{suggestion_id}/confirm"): {},
     ("POST", "/accounts/{account_id}/balance"): {"amount_minor": 1},
     ("POST", "/proposals/{proposal_id}/confirm"): {"account_id": str(uuid.uuid4())},
     ("POST", "/holds/{transaction_id}"): {"went_through": True},

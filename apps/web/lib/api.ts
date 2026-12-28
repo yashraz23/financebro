@@ -84,6 +84,24 @@ export type Bill = {
   repeat_rule: { freq: string } | null;
 };
 
+export type BillSuggestion = {
+  id: string;
+  source: "calendar" | "repeat";
+  name: string;
+  amount_minor: number | null;
+  currency: string | null;
+  due_on: string;
+  repeat: "once" | "weekly" | "biweekly" | "monthly" | "yearly";
+  type: string;
+  times_seen: number | null;
+};
+
+export type CalendarStatus = {
+  google: { label: string; connected_at: string; last_checked_at: string | null; problem: string | null } | null;
+};
+
+export type CalendarImport = { events: number; checked: number; suggested: number };
+
 export type Transaction = {
   id: string;
   account_name: string;

@@ -98,9 +98,10 @@ Supabase's built-in email only delivers to project team members, 2 per hour (DEC
    switch only shows in the app once all three are set. The subject
    only says how many notices there are ("2 new notices from" the app name), never names or
    amounts.
-3. **Writer (optional).** `OPENROUTER_API_KEY_STRICT` is a second OpenRouter key whose guardrail
-   turns Safety Retention off, so the writer stays strict zero-retention. Without it, every notice
-   uses its plain template. The numbers are the same either way, because code fills them in.
+3. **Writer and Bill Spotter (optional).** `OPENROUTER_API_KEY_STRICT` is a second OpenRouter key
+   whose guardrail turns Safety Retention off, so both stay strict zero-retention. Without it,
+   every notice uses its plain template and a word list picks out calendar bills. The numbers
+   are the same either way, because code fills them in (D-020, D-022).
 4. **The hourly trigger** (Supabase SQL editor). This is a one-time setup, kept out of the
    migrations because it needs the API URL and the token:
 
