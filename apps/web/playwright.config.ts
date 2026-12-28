@@ -25,8 +25,8 @@ export default defineConfig({
       cwd: "../api",
       // The fake reader knows the evaluation screenshots; tests never spend on a real model, even
       // with an OpenRouter key in apps/api/.env. (A server you started yourself is reused as is:
-      // start it with READER_MODE=fake when a key is set.)
-      env: { READER_MODE: "fake" },
+      // start it with READER_MODE=fake PUSH_MODE=fake.)
+      env: { READER_MODE: "fake", PUSH_MODE: "fake" },
       url: "http://127.0.0.1:8000/health",
       reuseExistingServer: !ci,
       timeout: 120_000,

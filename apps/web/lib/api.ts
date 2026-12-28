@@ -372,3 +372,32 @@ export type SplitSuggestion = {
   participants: { member_id: string; value: number | null }[];
   because: { description: string; occurred_on: string };
 };
+
+// ---- Night Watch notices (SPEC §7.3) -----------------------------------------------------------
+
+export type Alert = {
+  id: string;
+  created_at: string;
+  local_date: string;
+  type: "bill_due" | "bill_overdue" | "bill_checkin" | "low_balance" | "test";
+  severity: "info" | "warning" | "urgent";
+  status: Status | null;
+  title: string;
+  body: string;
+  read_at: string | null;
+  bill_id: string | null;
+  due_on: string | null;
+};
+
+export type NotificationSettings = {
+  notify_push: boolean;
+  notify_email: boolean;
+  notify_show_amounts: boolean;
+  quiet_hours_start: string | null;
+  quiet_hours_end: string | null;
+  time_zone: string | null;
+  push_available: boolean;
+  vapid_public_key: string | null;
+  email_available: boolean;
+  devices: { id: string; label: string | null; created_at: string; last_ok_at: string | null }[];
+};
