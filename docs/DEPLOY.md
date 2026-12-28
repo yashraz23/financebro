@@ -82,15 +82,20 @@ Supabase's built-in email only delivers to project team members, 2 per hour (DEC
 
 ### 2b. Night Watch (reminders, push, email, M5)
 
+0. **Schema first.** Run `pnpm exec supabase db push --remote` (it lists the new migrations and
+   asks first), then set the variables below and **Manual Deploy** the API. Without the
+   migration, the notifications page fails and the job does nothing.
 1. **Keys.** On your own computer run `node scripts/env.mjs --hosted-keys`. It prints a fresh
    `JOB_TOKEN`, `SECRETS_KEYS`, `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` once and saves them
    nowhere. Paste them into Render and keep `JOB_TOKEN` for step 4. Never reuse the local values.
-   Changing `VAPID_*` later stops every saved device until it is turned on again. Changing
-   `SECRETS_KEYS` also needs care: put the new key first and keep the old one after it
-   (`k2:...,k1:...`) until everything is re-saved.
+   Changing `VAPID_*` later stops every saved device until someone turns notifications on again
+   on it (the page replaces the old subscription). To rotate `SECRETS_KEYS`, put the new key
+   first and keep the old one after it (`k2:...,k1:...`). Saved devices keep working and are
+   still recognised; drop the old key only once every device has been saved again.
 2. **Email** goes through Resend over HTTPS, because Render's free tier blocks email ports. Verify
    a sending domain in Resend, create an API key that can only send, then set
-   `EMAIL_TRANSPORT=resend`, `EMAIL_FROM=notices@<your domain>` and `RESEND_API_KEY`. The subject
+   `EMAIL_TRANSPORT=resend`, `EMAIL_FROM=notices@<your domain>` and `RESEND_API_KEY`. The email
+   switch only shows in the app once all three are set. The subject
    only says how many notices there are ("2 new notices from" the app name), never names or
    amounts.
 3. **Writer (optional).** `OPENROUTER_API_KEY_STRICT` is a second OpenRouter key whose guardrail

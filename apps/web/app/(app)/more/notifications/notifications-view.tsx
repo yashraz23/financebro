@@ -4,7 +4,7 @@ import { useState, useSyncExternalStore, useTransition, type FormEvent } from "r
 import { markBillPaid } from "@/app/(app)/actions";
 import type { Alert, NotificationSettings } from "@/lib/api";
 import { runAction } from "@/lib/run-action";
-import { forgetDevice, markAllRead, markRead, saveDevice, sendTest, stopAll, updateSettings } from "./actions";
+import { forgetDevice, markAllRead, markRead, removeDevice, saveDevice, sendTest, stopAll, updateSettings } from "./actions";
 
 const button = "rounded-md border-2 border-current px-3 py-2 text-sm font-bold disabled:opacity-60";
 const field = "rounded-md border border-current/40 bg-card px-3 py-2 text-base";
@@ -14,7 +14,8 @@ type PushState = "unsupported" | "iphone-install" | "denied" | "default" | "gran
 function pushState(): PushState {
   if (typeof window === "undefined") return "unsupported";
   const standalone = window.matchMedia?.("(display-mode: standalone)").matches;
-  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  // iPadOS Safari says it's a Mac; a touch screen gives it away.
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
     return ios && !standalone ? "iphone-install" : "unsupported";
   }
@@ -22,6 +23,12 @@ function pushState(): PushState {
 }
 
 const noop = () => () => {};
+
+function sameKey(a: ArrayBuffer | null | undefined, b: Uint8Array): boolean {
+  if (!a) return true; // the browser doesn't say: assume it's ours
+  const x = new Uint8Array(a);
+  return x.length === b.length && x.every((v, i) => v === b[i]);
+}
 
 function keyBytes(base64url: string): Uint8Array<ArrayBuffer> {
   const pad = "=".repeat((4 - (base64url.length % 4)) % 4);
@@ -48,12 +55,23 @@ export function NotificationsView({ alerts, settings }: { alerts: Alert[]; setti
       if (!settings.vapid_public_key) return setMessage("Notifications aren't set up on this server yet.");
       try {
         const permission = await Notification.requestPermission();
+        if (permission === "default") {
+          setMessage("You closed the question without answering. Tap Turn on again when you're ready.");
+          return;
+        }
         if (permission !== "granted") {
           setMessage("Notifications are blocked for this site. Turn them on in your browser's site settings, or use email instead.");
           return;
         }
         const reg = await navigator.serviceWorker.ready;
-        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(settings.vapid_public_key) });
+        const serverKey = keyBytes(settings.vapid_public_key);
+        // A subscription made for an older server key can't be reused: drop it, then subscribe again.
+        const old = await reg.pushManager.getSubscription();
+        if (old && !sameKey(old.options.applicationServerKey, serverKey)) {
+          await runAction(() => forgetDevice(old.endpoint));
+          await old.unsubscribe();
+        }
+        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: serverKey });
         const json = sub.toJSON() as { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
         if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) throw new Error("no subscription");
         const r = await runAction(() =>
@@ -85,7 +103,9 @@ export function NotificationsView({ alerts, settings }: { alerts: Alert[]; setti
     const data = new FormData(e.currentTarget);
     const startAt = String(data.get("start") ?? "");
     const endAt = String(data.get("end") ?? "");
-    if (!startAt || !endAt) return act(() => updateSettings({ clear_quiet_hours: true }), "Quiet hours are off.");
+    if (!startAt && !endAt) return act(() => updateSettings({ clear_quiet_hours: true }), "Quiet hours are off.");
+    if (!startAt || !endAt) return setMessage("Give quiet hours both a start and an end, or clear both to turn them off.");
+    if (startAt === endAt) return setMessage("Quiet hours need different start and end times.");
     act(() => updateSettings({ quiet_hours_start: startAt, quiet_hours_end: endAt }), `No pushes from ${startAt} to ${endAt}.`);
   };
 
@@ -115,8 +135,18 @@ export function NotificationsView({ alerts, settings }: { alerts: Alert[]; setti
                 <div className="flex flex-wrap gap-3">
                   {a.type === "bill_checkin" && a.bill_id && a.due_on && (
                     <button type="button" className="text-sm underline underline-offset-4" disabled={pending}
-                      onClick={() => act(() => markBillPaid(a.bill_id!, a.due_on!, false), "Marked paid.")}>
-                      Mark it paid
+                      onClick={() =>
+                        start(async () => {
+                          const r = await runAction(() => markBillPaid(a.bill_id!, a.due_on!));
+                          setMessage(
+                            r.ok
+                              ? `Marked paid for ${a.due_on}` +
+                                  (r.data.transaction_id ? " and recorded the payment." : " (no payment recorded: no amount, or your balance already includes it).")
+                              : r.error,
+                          );
+                        })
+                      }>
+                      It went through: mark it paid
                     </button>
                   )}
                   {!a.read_at && (
@@ -136,7 +166,7 @@ export function NotificationsView({ alerts, settings }: { alerts: Alert[]; setti
         {!settings.push_available ? (
           <p className="text-sm">Push notifications aren&apos;t set up on this server yet. Notices still show here and on your Runway.</p>
         ) : state === "iphone-install" ? (
-          <p className="text-sm">On iPhone, add this app to your Home Screen first (Share, then Add to Home Screen), then open it from there.</p>
+          <p className="text-sm">On iPhone and iPad, add this app to your Home Screen first (Share, then Add to Home Screen), then open it from there.</p>
         ) : state === "unsupported" ? (
           <p className="text-sm">This browser can&apos;t show notifications. Use email instead, or another browser.</p>
         ) : state === "denied" ? (
@@ -150,6 +180,19 @@ export function NotificationsView({ alerts, settings }: { alerts: Alert[]; setti
           </div>
         )}
         <p className="text-sm">{settings.devices.length === 0 ? "No devices get push notifications." : settings.devices.length === 1 ? "1 device gets push notifications." : `${settings.devices.length} devices get push notifications.`} At most 2 a day.</p>
+        {settings.devices.length > 0 && (
+          <ul className="flex flex-col gap-1" data-testid="devices">
+            {settings.devices.map((d) => (
+              <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span>{d.label ?? "A device"}, added {d.created_at.slice(0, 10)}</span>
+                <button type="button" className="underline underline-offset-4" disabled={pending}
+                  onClick={() => act(() => removeDevice(d.id), "That device won't get notifications any more.")}>
+                  Remove {d.label ?? "device"}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <label className="flex items-start gap-2">
           <input type="checkbox" className="mt-1 size-5" checked={settings.notify_show_amounts} disabled={pending}
             onChange={(e) => act(() => updateSettings({ notify_show_amounts: e.target.checked }), e.target.checked ? "Notifications will show amounts and names." : "Notifications won't show amounts or names.")} />

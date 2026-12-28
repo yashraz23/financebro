@@ -16,6 +16,7 @@ from core.auth import Claims, current_user
 from core.config import get_settings
 from core.db import UserDb, affected
 from pipelines.night_watch import notices
+from pipelines.night_watch.email import email_ready
 from pipelines.night_watch.push import pusher_for
 from routes.entries import SafeText, TimeZone
 
@@ -104,7 +105,7 @@ def get_settings_view(db: UserDb) -> dict[str, Any]:
         **{k: (v.isoformat() if isinstance(v, time) else v) for k, v in prefs.items()},
         "push_available": pusher_for() is not None,
         "vapid_public_key": s.vapid_public_key or None,
-        "email_available": s.email_transport != "off",
+        "email_available": email_ready(),
         "devices": [
             {
                 "id": str(d["id"]),
@@ -133,6 +134,8 @@ def change_settings(body: SettingsChange, db: UserDb) -> dict[str, Any]:
     elif "quiet_hours_start" in sent or "quiet_hours_end" in sent:
         if body.quiet_hours_start is None or body.quiet_hours_end is None:
             raise HTTPException(422, "Give both a start and an end for quiet hours.")
+        if body.quiet_hours_start == body.quiet_hours_end:
+            raise HTTPException(422, "Quiet hours need different start and end times.")
         db.execute(
             text("update public.profiles set quiet_hours_start = :a, quiet_hours_end = :b"),
             {"a": body.quiet_hours_start, "b": body.quiet_hours_end},

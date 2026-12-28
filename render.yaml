@@ -32,8 +32,8 @@ services:
         sync: false
       - key: VAPID_SUBJECT
         sync: false
-      - key: EMAIL_TRANSPORT # resend (Render's free tier blocks email ports)
-        value: resend
+      - key: EMAIL_TRANSPORT # resend once its domain is verified (free tier blocks email ports)
+        sync: false
       - key: EMAIL_FROM
         sync: false
       - key: RESEND_API_KEY

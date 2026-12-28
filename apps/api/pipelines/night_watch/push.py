@@ -10,12 +10,16 @@ code is ever looked at or logged (exception text contains the endpoint).
 import base64
 import ipaddress
 import json
+import re
+import threading
 from dataclasses import dataclass
 from typing import Literal, Protocol
 from urllib.parse import urlsplit
 
 import requests
 from pywebpush import WebPushException, webpush
+from urllib3.exceptions import NewConnectionError
+from urllib3.util import parse_url
 
 from core import crypto
 from core.config import get_settings
@@ -24,6 +28,7 @@ PUSH_HOSTS = ("fcm.googleapis.com", "updates.push.services.mozilla.com", "web.pu
 PUSH_SUFFIXES = (".notify.windows.com", ".push.apple.com")
 TTL_SECONDS = 12 * 60 * 60
 TIMEOUT_SECONDS = 10.0
+SEND_DEADLINE_SECONDS = 15.0  # wall clock per send: a host that drips bytes can't hold the job
 MAX_ENDPOINT = 2048
 
 Result = Literal["ok", "gone", "retry", "failed"]
@@ -44,14 +49,27 @@ def _extra_hosts() -> set[str]:
     return {h.strip().lower() for h in s.push_test_hosts.split(",") if h.strip()}
 
 
+_ALLOWED_URL = re.compile(r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+")
+
+
 def endpoint_ok(url: str) -> bool:
-    if len(url) > MAX_ENDPOINT or not url.isascii():
+    """Only plain https URLs on a known push service. Anything two URL parsers could read
+    differently (backslashes, spaces, control characters, encoded or odd hosts) is refused, and
+    the host urllib3 will actually connect to must be the one checked here."""
+    if len(url) > MAX_ENDPOINT or not _ALLOWED_URL.fullmatch(url):
         return False
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+        sent_to = parse_url(url).host
+    except ValueError:
+        return False
     host = (parts.hostname or "").lower()
-    extra = _extra_hosts()
-    if parts.username or parts.password or not host:
+    if parts.username or parts.password or "@" in parts.netloc or "%" in parts.netloc or not host:
         return False
+    if (sent_to or "").lower() != host:
+        return False
+    extra = _extra_hosts()
     try:
         ipaddress.ip_address(host)
         return host in extra  # an IP is only ever a local test service
@@ -59,7 +77,7 @@ def endpoint_ok(url: str) -> bool:
         pass
     if host in extra:
         return parts.scheme in ("https", "http")
-    if parts.scheme != "https" or parts.port not in (None, 443):
+    if parts.scheme != "https" or port not in (None, 443):
         return False
     return host in PUSH_HOSTS or host.endswith(PUSH_SUFFIXES)
 
@@ -107,7 +125,17 @@ class WebPusher:
     def send(self, sub: Subscription, payload: dict[str, str], topic: str) -> Result:
         if not endpoint_ok(sub.endpoint) or not keys_ok(sub.p256dh, sub.auth):
             return "gone"
-        data = json.dumps(payload, ensure_ascii=False)[:1024]
+        box: list[Result] = []
+        worker = threading.Thread(
+            target=lambda: box.append(self._send(sub, payload, topic)), daemon=True
+        )
+        worker.start()
+        worker.join(SEND_DEADLINE_SECONDS)
+        # Past the deadline the request may have been accepted: it counts as sent (at most once).
+        return box[0] if box else "failed"
+
+    def _send(self, sub: Subscription, payload: dict[str, str], topic: str) -> Result:
+        data = _fit(payload)
         try:
             webpush(
                 {"endpoint": sub.endpoint, "keys": {"p256dh": sub.p256dh, "auth": sub.auth}},
@@ -123,12 +151,28 @@ class WebPusher:
             code = exc.response.status_code if exc.response is not None else None
             if code in (404, 410):
                 return "gone"
-            if code is None or code == 429 or code >= 500:
-                return "retry"
+            if code == 429 or (code is not None and code >= 500):
+                return "retry"  # the push service said it didn't take it
             return "failed"
+        except requests.ConnectTimeout:
+            return "retry"  # never connected, so nothing was sent
+        except requests.ConnectionError as exc:
+            reason = getattr(exc.args[0], "reason", None) if exc.args else None
+            return "retry" if isinstance(reason, NewConnectionError) else "failed"
         except (requests.RequestException, ValueError, TypeError):
-            return "retry"
+            return "failed"  # e.g. a read timeout: it may have been delivered
         return "ok"
+
+
+def _fit(payload: dict[str, str], limit: int = 1024) -> str:
+    """JSON that stays valid under the size limit: the body is shortened, never the JSON."""
+    data = json.dumps(payload, ensure_ascii=False)
+    body = payload.get("body", "")
+    while len(data.encode()) > limit and body:
+        body = body[: max(0, len(body) - 64)].rstrip() + ("..." if len(body) > 64 else "")
+        body = body if len(body) > 3 else ""
+        data = json.dumps({**payload, "body": body}, ensure_ascii=False)
+    return data
 
 
 @dataclass

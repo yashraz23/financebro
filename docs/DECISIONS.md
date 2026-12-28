@@ -593,28 +593,36 @@ independent oracle-test writer for the new money function); 31 findings, all tak
   day, the next run still sends the reminder that's due (`bill:{id}:{due}:{7|3|1|0}`, unique per
   user, inserted with `on conflict do nothing`). Overdue alerts look back only 7 days, so the
   first run doesn't flood anyone. Autopay bills get "check it went through" rather than
-  "overdue". Low balance alerts again only when the status worsens (cautious, then tight, then
-  trouble), and reset after 3 clear runs.
+  "overdue". Low balance alerts again only when it gets worse: Tight on the cautious line only,
+  then Tight at the usual pace (with the amount to add), then Trouble. It resets after 3 clear
+  runs. A low-balance notice names the bill's own day ("leaves today", "was due on ...").
 - **The example's wording:** "Moving $80 from savings would keep your $100 buffer" appears only
   when the person's savings in that currency cover the amount; otherwise it says "Adding $80
   before then". It's advice only; nothing moves money (rule 4). The example's "the day before
   payday" names the day ("on Thu, Jan 7, the day before Paycheck arrives"). Lows round down and
   amounts to keep round up, so the advice is never short.
 - **Writer.** The `writer` model only rearranges placeholders like `{bill}` and `{amount}`. Any
-  digit, number word, currency sign or link in its output means the template is used instead
-  (rule 1). It needs `OPENROUTER_API_KEY_STRICT`, a key with Safety Retention off, and skips
+  digit or numeral in any script, number word, currency sign, code or name, link, repeated
+  figure, or `{keep}` placed after `{buffer}` means the template is used instead (rule 1). The
+  template's caveats ("rough guess", "balance from ...") are added after its words unchanged. It needs `OPENROUTER_API_KEY_STRICT`, a key with Safety Retention off, and skips
   Google Vertex. Without that key every notice uses the template.
 - **Push.** "Max 2 a day" counts sends: one send goes to all of the person's devices, and the cap
   is held in `push_days`. Each push is claimed before it's sent, so it goes out at most once. It is
-  tried again next run only when every device answered 429 or 5xx (not accepted). After a
-  timeout it counts as sent, and the in-app notice stays either way. During quiet hours the push waits until
+  tried again next run only when every device certainly didn't take it (429, 5xx, or no
+  connection at all). A read timeout, or a send still running after 15 s, counts as sent; the
+  in-app notice stays either way. During quiet hours the push waits until
   they end that day; a previous day's push is dropped. Lock-screen text has no amounts unless the
-  person turns that on. Endpoints must be on known push services (FCM, Mozilla, Apple, Windows).
-  Pushes are sent with no redirects or proxies and a 10 s timeout. Devices are stored encrypted
+  person turns that on. Endpoints must be on known push services (FCM, Mozilla, Apple, Windows),
+  as plain URLs that both URL parsers read the same way (no backslashes, odd ports or encoded
+  hosts). Pushes are sent with no redirects or proxies, a 10 s timeout and a 15 s cap per send.
+  At most 5 devices each, listed on the page with a Remove button. Devices are stored encrypted
   (AES-GCM with `SECRETS_KEYS`; the endpoint is looked up by keyed hash). A device saved by a
-  second account on the same browser moves to that account, and signing out forgets the device.
+  second account on the same browser moves to that account (also across a key rotation:
+  lookups try every key), and signing out forgets the device.
 - **Email** goes through Resend over HTTPS when hosted (Render's free tier blocks email ports),
-  and through the local Mailpit (:54325) on a laptop. The subject only gives the count.
+  and through the local Mailpit (:54325) on a laptop. The subject and first line only give the
+  count. It's sent at most once like a push: only a send that never reached the provider is
+  retried, and Resend gets an idempotency key.
   One-click unsubscribe headers were cut: the footer links to the notification settings, where
   emails can be turned off, and "Stop all notifications" turns everything off but the in-app list.
 - **Kept small:** a test notice (3 a day, ignores quiet hours and the cap), alerts deleted after

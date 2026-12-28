@@ -16,6 +16,7 @@ A user who is done for the day is still checked for pushes that waited for quiet
 Nothing about a user is logged: a failing step logs its name and the error's class only.
 """
 
+import hashlib
 import json
 import logging
 import time as clock
@@ -40,7 +41,7 @@ from pipelines.night_watch import rules
 from pipelines.night_watch import text as T
 from pipelines.night_watch.email import Notice, Sender, compose, sender_for
 from pipelines.night_watch.push import Pusher, Subscription, pusher_for
-from pipelines.night_watch.writer import OpenRouterWriter, Writer
+from pipelines.night_watch.writer import OpenRouterWriter, Phrased, Writer
 from services import splits
 from services.runway import _zone, build_runway, load_inputs
 
@@ -332,9 +333,15 @@ def _phrase(
         return alert
     if phrased is None:
         return alert
-    return rules.NewAlert(
-        **{**alert.__dict__, "title": phrased.title, "body": phrased.body, "data": alert.data}
-    )
+    return merge_phrased(alert, phrased)
+
+
+def merge_phrased(alert: rules.NewAlert, phrased: Phrased) -> rules.NewAlert:
+    """The writer's words, then the template's caveats ("rough guess", "balance from ...")
+    word for word: the writer is never asked to carry them."""
+    caveats = alert.data.get("caveats") or ""
+    body = f"{phrased.body} {caveats}".strip()
+    return rules.NewAlert(**{**alert.__dict__, "title": phrased.title, "body": body})
 
 
 def _json(value: Any) -> str:
@@ -524,14 +531,19 @@ def email_pending(c: Candidate, today: date, deps: Deps, engine: Engine) -> int:
     notices = [
         Notice(r["title"], r["body"]) for r in sorted(claimed, key=lambda r: r["created_at"])
     ]
-    ok = deps.sender.send(compose(to, notices))
     ids = [r["id"] for r in claimed]
+    key = hashlib.sha256(
+        f"{c.user_id}:{today.isoformat()}:{','.join(sorted(str(i) for i in ids))}".encode()
+    ).hexdigest()
+    result = deps.sender.send(compose(to, notices, f"nw-{key}"))
+    if result == "failed":
+        return 0  # may have gone out: stays claimed, never sent twice
     with _session(engine, c.user_id) as db:
         db.execute(text("set local role night_watch"))
-        column = "email_sent_at" if ok else "email_claimed_at"
-        value = "now()" if ok else "null"
+        column = "email_sent_at" if result == "ok" else "email_claimed_at"
+        value = "now()" if result == "ok" else "null"
         db.execute(
             text(f"update public.alerts set {column} = {value} where id = any(:ids)"),  # noqa: S608
             {"ids": ids},
         )
-    return 1 if ok else 0
+    return 1 if result == "ok" else 0

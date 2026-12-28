@@ -10,9 +10,9 @@ from the last run. Every number comes from the money core; this module only choo
   the next reminder. Autopay bills get the 7- and 3-day ones only when the Runway is Tight or
   Trouble around them, and instead of "looks unpaid" a "did it go through?" check-in.
 - Unpaid due dates in the last 7 days: one notice per date. Older ones stay on the Runway.
-- Low balance: when the Runway turns Tight or Trouble, and again only if it gets worse
-  (Tight to Trouble). The state resets after 3 Clear runs in a row, so a status that flickers
-  around the buffer doesn't warn every other day.
+- Low balance: when the Runway turns Tight or Trouble, and again only if it gets worse: Tight on
+  the cautious line only, then Tight at the usual pace, then Trouble. The state resets after 3
+  Clear runs in a row, so a status that flickers around the buffer doesn't warn every other day.
 """
 
 from collections.abc import Mapping, Sequence
@@ -20,14 +20,15 @@ from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any
 
-from money.schedule import occurrences, parse_rule
+from money.schedule import ScheduleError, occurrences, parse_rule
 from pipelines.night_watch import text as T
 
 THRESHOLDS = (0, 1, 3, 7)
 OVERDUE_DAYS = 7
 CLEAR_RUNS_TO_RESET = 3
 STALE_BALANCE_DAYS = 7
-RANK = {"clear": 0, "tight": 1, "trouble": 2}
+RANK = {"clear": 0, "tight": 1, "trouble": 2}  # Runway status
+VARIANT_RANK = {"cautious": 1, "tight": 2, "trouble": 3}  # how bad a low-balance notice is
 SEVERITY = {"clear": "info", "tight": "warning", "trouble": "urgent"}
 
 
@@ -96,7 +97,10 @@ def due_dates(bill: BillFacts, today: date) -> list[date]:
     found: set[date] = set()
     if lo <= bill.next_due_on <= hi:
         found.add(bill.next_due_on)
-    rule = parse_rule(bill.rule) if bill.rule else None
+    try:
+        rule = parse_rule(bill.rule) if bill.rule else None
+    except ScheduleError:
+        rule = None  # an unreadable rule still gets its stored due date, like the Runway
     if rule is not None:
         found.update(occurrences(rule, max(bill.next_due_on, lo), hi))
     return sorted(d for d in found if d >= bill.next_due_on and d not in bill.paid_dates)
@@ -216,11 +220,31 @@ def low_balance(
         or not runway.get("currency")
     ):
         return None, state
+    rank = VARIANT_RANK[_variant(runway, status)]
     if rank <= state.low_rank:
         return None, replace(state, clear_runs=0)
     since = state.low_since or today
     new_state = AlertState(low_rank=rank, low_since=since, clear_runs=0)
     return _low_alert(today, runway, status, since, savings_minor), new_state
+
+
+def _variant(runway: Mapping[str, Any], status: str) -> str:
+    if status == "trouble" and runway.get("first_below", {}).get("zero"):
+        return "trouble"
+    return "tight" if runway["amount_to_keep_buffer_minor"] > 0 else "cautious"
+
+
+def _bill_timing(today: date, bill: Mapping[str, Any]) -> tuple[str, bool]:
+    """'leaves in 9 days' / 'leaves today' from the bill's own due date (unpaid bills from
+    earlier sit on the Runway's first day), or 'was due on Sat, Dec 26' when it's overdue."""
+    due = bill.get("due_on")
+    if not due:
+        return f"leaves {T.when_text(bill['day'])}", False
+    due_on = date.fromisoformat(due)
+    days = (due_on - today).days
+    if days < 0:
+        return f"was due on {T.day_text(due_on)}", True
+    return f"leaves {T.when_text(days)}", False
 
 
 def _low_alert(
@@ -239,7 +263,7 @@ def _low_alert(
     zero = T.money(0, cur)
     bill_name = bill["name"] if bill else None
     bill_amount = T.money(bill["amount_minor"], cur) if bill else None
-    bill_when = T.when_text(bill["day"]) if bill else None
+    bill_phrase, overdue = _bill_timing(today, bill) if bill else ("", False)
     keep_text = T.money(keep, cur, "up")
     buffer_text = T.money(buffer, cur)
     use_savings = savings_minor is not None and keep > 0 and savings_minor >= keep
@@ -254,54 +278,55 @@ def _low_alert(
     else:
         low_when = f"on {T.day_text(low_date)}"
 
-    variant: str
-    if status == "trouble" and first_below.get("zero"):
-        variant = "trouble"
+    variant = _variant(runway, status)
+    if variant == "trouble":
         z_date = T.day_text(date.fromisoformat(first_below["zero"]["date"]))
         title = f"Trouble: you could go below {zero} around {z_date}"
         body = f"At your usual pace you'd go below {zero} around {z_date}"
-        body += f", when {bill_name} ({bill_amount}) leaves." if bill else "."
+        if bill and not overdue:
+            body += f", when {bill_name} ({bill_amount}) leaves."
+        elif bill:
+            body += f". {bill_name} ({bill_amount}) {bill_phrase}."
+        else:
+            body += "."
         if keep > 0:
             body += f" {fix}"
         full = f"You could go below {zero} around {z_date}."
-    elif keep > 0:
-        variant = "tight"
-        title = (
-            f"Tight: {bill_name} leaves {bill_when}" if bill else "Tight: your money runs low soon"
-        )
-        body = f"{bill_name} ({bill_amount}) leaves {bill_when}. " if bill else ""
+    elif variant == "tight":
+        title = f"Tight: {bill_name} {bill_phrase}" if bill else "Tight: your money runs low soon"
+        body = f"{bill_name} ({bill_amount}) {bill_phrase}. " if bill else ""
         body += (
             f"At your usual pace you'd be down to about {T.money(low['amount_minor'], cur, 'down')}"
         )
         body += f" {low_when}. {fix}"
         full = (
-            f"{bill_name} ({bill_amount}) leaves {bill_when}. Your money looks Tight."
+            f"{bill_name} ({bill_amount}) {bill_phrase}. Your money looks Tight."
             if bill
             else "Your money looks Tight soon."
         )
     else:
         # Tight only on the cautious line: the usual pace is fine, a pricier stretch isn't.
-        variant = "cautious"
         cz = first_below.get("cautious_zero")
         cz_text = T.day_text(date.fromisoformat(cz["date"])) if cz else T.day_text(low_date)
         per_day = T.money(runway.get("cautious_daily_spend_minor", 0), cur, "up")
         title = f"Tight: a pricier stretch could take you below {zero}"
         body = f"If spending runs high (about {per_day} a day), you could go below {zero}"
         body += f" around {cz_text}"
-        body += f", when {bill_name} leaves." if bill else "."
+        body += f", when {bill_name} leaves." if bill and not overdue else "."
         full = "A pricier stretch could take your money below zero soon."
 
+    caveats = ""
     if runway.get("rough"):
-        body += " This is a rough guess until there's more history."
+        caveats += " This is a rough guess until there's more history."
     updated = runway.get("balance_updated_on")
     if updated and (today - date.fromisoformat(updated)).days > STALE_BALANCE_DAYS:
         shown = T.day_text(date.fromisoformat(updated))
-        body += f" Based on your balance from {shown}: correct it if that's changed."
+        caveats += f" Based on your balance from {shown}: correct it if that's changed."
+    body += caveats
 
-    rank = RANK[status]
     return NewAlert(
         type="low_balance",
-        key=f"low:{since.isoformat()}:{rank}",
+        key=f"low:{since.isoformat()}:{VARIANT_RANK[variant]}",
         severity=SEVERITY[status],
         status=status,
         title=title,
@@ -319,11 +344,13 @@ def _low_alert(
             "buffer_minor": buffer,
             "used_savings": use_savings,
             "bill_id": bill["bill_id"] if bill else None,
+            "caveats": caveats.strip(),  # kept word for word when the writer rewords the rest
             # What the writer may phrase, as placeholders it never sees the values of (D-020).
             "slots": {
-                "bill": bill_name,
-                "amount": bill_amount,
-                "when": bill_when,
+                # An overdue bill isn't offered: "{bill} leaves {when}" would be wrong.
+                "bill": None if overdue else bill_name,
+                "amount": None if overdue else bill_amount,
+                "when": None if overdue or not bill else bill_phrase.removeprefix("leaves "),
                 "low_amount": T.money(low["amount_minor"], cur, "down"),
                 "low_when": low_when,
                 "keep": keep_text,

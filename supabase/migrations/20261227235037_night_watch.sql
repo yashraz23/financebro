@@ -69,7 +69,7 @@ create table public.alert_state (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null unique default auth.uid() references auth.users (id) on delete cascade,
   updated_at timestamptz not null default now(),
-  low_rank smallint not null default 0 check (low_rank between 0 and 2),
+  low_rank smallint not null default 0 check (low_rank between 0 and 3),  -- clear, cautious, tight, trouble
   low_since date,
   clear_runs smallint not null default 0 check (clear_runs >= 0)
 );
@@ -115,8 +115,10 @@ create table public.push_subscriptions (
 
 create index push_subscriptions_user_idx on public.push_subscriptions (user_id);
 
+-- p_hashes: this device's endpoint hashed under every key in the ring, the current key first, so
+-- a device saved before a key rotation is still found (and moved, or replaced).
 create function public.claim_push_subscription(
-  p_hash bytea, p_endpoint_enc text, p_keys_enc text, p_label text
+  p_hashes bytea[], p_endpoint_enc text, p_keys_enc text, p_label text
 ) returns uuid
 language plpgsql
 security definer
@@ -129,13 +131,17 @@ begin
   if uid is null then
     raise exception 'not signed in' using errcode = 'SP403';
   end if;
-  perform pg_advisory_xact_lock(hashtextextended('push:' || encode(p_hash, 'hex'), 0));
-  delete from public.push_subscriptions where endpoint_hash = p_hash;  -- any user's, this device
-  if (select count(*) from public.push_subscriptions s where s.user_id = uid) >= 5 then
+  if coalesce(cardinality(p_hashes), 0) not between 1 and 8 then
+    raise exception 'bad device' using errcode = 'SP422';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('push:' || encode(p_hashes[1], 'hex'), 0));
+  if (select count(*) from public.push_subscriptions s
+      where s.user_id = uid and s.endpoint_hash <> all(p_hashes)) >= 5 then
     raise exception 'too many devices' using errcode = 'SP409';
   end if;
+  delete from public.push_subscriptions where endpoint_hash = any(p_hashes);  -- any user's, this device
   insert into public.push_subscriptions (user_id, endpoint_hash, endpoint_enc, keys_enc, device_label)
-  values (uid, p_hash, p_endpoint_enc, p_keys_enc, p_label)
+  values (uid, p_hashes[1], p_endpoint_enc, p_keys_enc, p_label)
   returning id into sub_id;
   return sub_id;
 end;
@@ -170,9 +176,9 @@ as $$
   order by p.user_id;
 $$;
 
-revoke execute on function public.claim_push_subscription(bytea, text, text, text)
+revoke execute on function public.claim_push_subscription(bytea[], text, text, text)
   from public, anon, service_role;
-grant execute on function public.claim_push_subscription(bytea, text, text, text) to authenticated;
+grant execute on function public.claim_push_subscription(bytea[], text, text, text) to authenticated;
 revoke execute on function public.notification_email() from public, anon, authenticated, service_role;
 grant execute on function public.notification_email() to night_watch;
 revoke execute on function public.night_watch_candidates() from public, anon, authenticated, service_role;

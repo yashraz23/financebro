@@ -88,6 +88,17 @@ select is_empty(
             and not has_table_privilege('authenticated', c.oid, 'INSERT, UPDATE, DELETE')) $$,
   'night_watch writes nothing a signed-in user cannot, outside its own tables'
 );
+-- The job's functions: a signed-in user can't read anyone's address or list who is due.
+select is(
+  array[has_function_privilege('authenticated', 'public.notification_email()', 'EXECUTE'),
+        has_function_privilege('authenticated', 'public.night_watch_candidates()', 'EXECUTE'),
+        has_function_privilege('authenticated', 'public.sweep_night_watch()', 'EXECUTE'),
+        has_function_privilege('anon', 'public.claim_push_subscription(bytea[], text, text, text)', 'EXECUTE'),
+        has_function_privilege('night_watch', 'public.notification_email()', 'EXECUTE'),
+        has_function_privilege('api_user', 'public.night_watch_candidates()', 'EXECUTE')],
+  array[false, false, false, false, true, true],
+  'Night Watch functions run only for the role that needs them'
+);
 
 -- SECURITY DEFINER functions pin search_path and are not callable by anon.
 select is_empty(

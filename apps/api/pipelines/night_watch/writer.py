@@ -1,15 +1,17 @@
 """The writer model phrases a low-balance notice (SPEC §7.3 step 4; DECISIONS D-020).
 
 It never sees a name or a number: it gets placeholders ({bill}, {amount}, {low_amount}, ...) and
-writes words around them. Code rejects any reply with a digit, a number word, a currency, a link,
-an unknown placeholder, a required one missing, or words that assume a job or joke about money,
-then puts the money core's own figures into the placeholders. Anything doubtful, and any error,
-falls back to the template. Only in-app text is written this way; lock screens and emails use the
-fixed short texts.
+writes words around them. Code rejects any reply with a digit or numeral in any script, a number
+word, a currency (sign, code or name), a link, an unknown placeholder, a required one missing or
+used twice, {keep} after {buffer}, or words that assume a job or joke about money, then puts the
+money core's own figures into the placeholders and adds the template's own caveats. Anything
+doubtful, and any error, falls back to the template. Only in-app text is written this way; lock
+screens and email subjects use fixed short texts.
 """
 
 import json
 import re
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
@@ -25,15 +27,29 @@ _PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 _NUMBER_WORDS = re.compile(
     r"\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen"
     r"|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy"
-    r"|eighty|ninety|hundred|thousand|million|billion|dozen|half|double|twice|triple|couple"
-    r"|first|second|third)\b",
+    r"|eighty|ninety|hundreds?|thousands?|millions?|billions?|dozens?|half|halves|quarters?"
+    r"|double|twice|triple|couple|grand|k"
+    r"|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|twelfth|twentieth"
+    r"|dollars?|bucks?|cents?|euros?|pounds?|pence|yen|yuan|rupees?|pesos?|francs?"
+    r"|rub(?:le|el)s?|roubles?|dinars?|dirhams?|rand|kron(?:a|e|or|er)|liras?|shekels?|baht"
+    r"|ringgits?|nairas?|reais)\b",
     re.IGNORECASE,
 )
 _FORBIDDEN = re.compile(
-    r"\d|[$€£¥₹₩]|https?:|www\.|\.(com|org|net|io|co)\b|@|\b[A-Z]{3}\b"
+    r"\d|https?:|www\.|\w\.\w{2,}|@"
     r"|\b(payday|paycheck|salary|broke|yikes|lol|oops|haha|cheers)\b",
     re.IGNORECASE,
 )
+_CURRENCY_CODE = re.compile(r"\b[A-Z]{3}\b")  # case-sensitive: "USD", not "the"
+
+
+def _has_number_or_money(text: str) -> bool:
+    """Any digit in any script, fraction, numeral or currency sign."""
+    for ch in text:
+        if unicodedata.category(ch) == "Sc" or unicodedata.numeric(ch, None) is not None:
+            return True
+    return False
+
 
 SCHEMA = {
     "type": "object",
@@ -83,15 +99,25 @@ def check(title: str, body: str, variant: str, slots: Mapping[str, str | None]) 
         if not part.strip() or len(part) > limit or "\n" in part.strip():
             return False
         bare = _PLACEHOLDER.sub(" ", part)
-        if _FORBIDDEN.search(bare) or _NUMBER_WORDS.search(bare) or "{" in bare or "}" in bare:
+        if (
+            _FORBIDDEN.search(bare)
+            or _NUMBER_WORDS.search(bare)
+            or _CURRENCY_CODE.search(bare)
+            or _has_number_or_money(bare)
+            or "{" in bare
+            or "}" in bare
+        ):
             return False
         if any(name not in available for name in _PLACEHOLDER.findall(part)):
             return False
     used = _PLACEHOLDER.findall(body)
-    return (
-        all(used.count(name) == 1 for name in REQUIRED.get(variant, ()))
-        and len(fill(title, slots)) <= TITLE_MAX
-    )
+    if not all(used.count(name) == 1 for name in REQUIRED.get(variant, ())):
+        return False
+    # "{keep} ... {buffer}": the amount to add comes before the buffer it protects, so the two
+    # figures can't swap places ("set aside $100 to protect your $80").
+    if "keep" in used and "buffer" in used and used.index("keep") > used.index("buffer"):
+        return False
+    return len(fill(title, slots)) <= TITLE_MAX
 
 
 class OpenRouterWriter:

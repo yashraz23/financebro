@@ -119,6 +119,8 @@ def test_a_shared_device_only_gets_the_latest_persons_notices(
         "https://user:pw@fcm.googleapis.com/x",
         "https://fcm.googleapis.com:8443/x",
         "https://fcm.googleapis.com.evil.example/x",
+        "https://evil.example" + chr(92) + ".push.apple.com/x",  # requests would go to evil.example
+        "https://fcm.googleapis.com:abc/x",
     ],
 )
 def test_only_real_push_services_are_accepted(
@@ -136,6 +138,8 @@ def test_settings_alerts_and_stopping_everything(
     _, auth = people[0]
     bad = client.patch("/notifications/settings", headers=auth, json={"time_zone": "Mars/Base"})
     assert bad.status_code == 422
+    same = {"quiet_hours_start": "22:00", "quiet_hours_end": "22:00"}
+    assert client.patch("/notifications/settings", headers=auth, json=same).status_code == 422
     view = client.patch(
         "/notifications/settings",
         headers=auth,
@@ -173,3 +177,48 @@ def test_the_job_route_needs_its_token(client: TestClient) -> None:
     assert client.post("/jobs/night-watch", headers={"X-Job-Token": "wrong"}).status_code == 401
     odd = {"X-Job-Token": ("é" * 40).encode("latin-1")}  # a crafted non-ASCII header: 401, not 500
     assert client.post("/jobs/night-watch", headers=odd).status_code == 401
+
+
+def test_a_sixth_device_gets_a_clear_answer(
+    client: TestClient, people: list[tuple[str, dict[str, str]]]
+) -> None:
+    _, auth = people[0]
+    codes = [
+        client.post(
+            "/push/subscriptions",
+            headers=auth,
+            json=_device(f"https://fcm.googleapis.com/fcm/send/{uuid.uuid4().hex}"),
+        ).status_code
+        for _ in range(6)
+    ]
+    assert codes == [201, 201, 201, 201, 201, 409]
+    sixth = client.post(
+        "/push/subscriptions",
+        headers=auth,
+        json=_device(f"https://fcm.googleapis.com/fcm/send/{uuid.uuid4().hex}"),
+    )
+    assert "Remove one first" in sixth.json()["detail"]
+
+
+def test_a_shared_device_still_moves_after_a_key_rotation(
+    client: TestClient,
+    people: list[tuple[str, dict[str, str]]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (_, a_auth), (_, b_auth) = people
+    endpoint = f"https://fcm.googleapis.com/fcm/send/{uuid.uuid4().hex}"
+    assert (
+        client.post("/push/subscriptions", headers=a_auth, json=_device(endpoint)).status_code
+        == 201
+    )
+    newer = "k2:" + base64.urlsafe_b64encode(b"3" * 32).decode()
+    monkeypatch.setenv("SECRETS_KEYS", f"{newer},{KEYS}")  # DEPLOY.md 2b: new key first
+    get_settings.cache_clear()
+    crypto.keyring.cache_clear()
+    assert (
+        client.post("/push/subscriptions", headers=b_auth, json=_device(endpoint)).status_code
+        == 201
+    )
+    assert client.get("/notifications/settings", headers=a_auth).json()["devices"] == []
+    gone = client.post("/push/subscriptions/forget", headers=b_auth, json={"endpoint": endpoint})
+    assert gone.json() == {"removed": 1}

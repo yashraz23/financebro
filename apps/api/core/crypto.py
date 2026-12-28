@@ -116,3 +116,12 @@ def keyed_hash(value: str, purpose: str) -> bytes:
     "event-fp"): equal inputs match without storing the input."""
     _, key = keyring().current
     return hmac.new(_subkey(key, purpose), value.encode(), hashlib.sha256).digest()
+
+
+def keyed_hashes(value: str, purpose: str) -> list[bytes]:
+    """`keyed_hash` under every key in the ring, the current one first: lookups still find rows
+    hashed before a key rotation."""
+    return [
+        hmac.new(_subkey(key, purpose), value.encode(), hashlib.sha256).digest()
+        for _, key in keyring().keys
+    ]

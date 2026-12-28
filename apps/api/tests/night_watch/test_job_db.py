@@ -7,6 +7,7 @@ import os
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, time, timedelta
+from typing import Literal
 
 import httpx
 import pytest
@@ -156,9 +157,11 @@ def test_running_twice_sends_one_alert_and_the_rent_example_is_tight(made: list[
 
     first = job.run(deps, NOW, only=lambda u: u in only)
     second = job.run(deps, NOW, only=lambda u: u in only)
-    # Even with the day marked undone, the notice and its deliveries aren't repeated.
+    # Even with the day marked undone and the low-balance memory wiped, the unique alert key
+    # alone keeps the notice and its deliveries from repeating.
     with get_admin_engine().begin() as conn:
         conn.execute(text("delete from public.night_watch_runs where user_id = :u"), {"u": uid})
+        conn.execute(text("delete from public.alert_state where user_id = :u"), {"u": uid})
     third = job.run(deps, NOW, only=lambda u: u in only)
 
     alerts = _alerts(uid)
@@ -191,3 +194,55 @@ def test_each_user_gets_only_their_own_and_a_bad_time_zone_stops_no_one(made: li
     assert _alerts(b) == []  # B's money is fine: nothing, and nothing of A's
     assert all(str(x["user_id"]) == a for x in _alerts(a))
     assert len(pusher.sent or []) == 1  # only A had push on
+
+
+def test_a_bill_reminder_is_made_and_sent_once_by_its_key(made: list[str]) -> None:
+    uid = _golden_user()
+    made.append(uid)
+    with get_admin_engine().begin() as conn:  # plenty of money: only the reminder is due
+        conn.execute(
+            text("update public.balance_snapshots set amount_minor = 900000 where user_id = :u"),
+            {"u": uid},
+        )
+        conn.execute(
+            text("update public.bills set next_due_on = :d where user_id = :u"),
+            {"d": TODAY + timedelta(days=3), "u": uid},
+        )
+    pusher, sender = FakePusher(), FakeSender()
+    deps = job.Deps(pusher=pusher, sender=sender)
+    only = {uuid.UUID(uid)}
+    for _ in range(3):
+        job.run(deps, NOW, only=lambda u: u in only)
+        with get_admin_engine().begin() as conn:
+            conn.execute(text("delete from public.night_watch_runs where user_id = :u"), {"u": uid})
+    alerts = _alerts(uid)
+    assert [(a["type"], a["key"]) for a in alerts] == [
+        ("bill_due", f"bill:{alerts[0]['data']['bill_id']}:{TODAY + timedelta(days=3)}:3")  # type: ignore[index]
+    ]
+    assert len(pusher.sent or []) == 1 and len(sender.sent) == 1
+
+
+def test_an_email_that_may_have_gone_out_is_never_sent_again(made: list[str]) -> None:
+    uid = _golden_user(push=False)
+    made.append(uid)
+
+    class Unsure(FakeSender):
+        def send(self, email: object) -> Literal["failed"]:
+            super().send(email)  # type: ignore[arg-type]
+            return "failed"  # e.g. a read timeout after the provider took it
+
+    sender = Unsure()
+    only = {uuid.UUID(uid)}
+    job.run(job.Deps(pusher=None, sender=sender), NOW, only=lambda u: u in only)
+    with get_admin_engine().begin() as conn:
+        conn.execute(text("delete from public.night_watch_runs where user_id = :u"), {"u": uid})
+    job.run(job.Deps(pusher=None, sender=FakeSender()), NOW, only=lambda u: u in only)
+    with get_admin_engine().connect() as conn:
+        row = conn.execute(
+            text(
+                "select email_claimed_at is not null as claimed, email_sent_at is null as unsent"
+                " from public.alerts where user_id = :u"
+            ),
+            {"u": uid},
+        ).one()
+    assert len(sender.sent) == 1 and row.claimed and row.unsent

@@ -72,7 +72,7 @@ def test_the_rent_example_triggers_tight_once() -> None:
     assert [a.type for a in first.alerts] == ["low_balance"]  # rent is 9 days out: no reminder yet
     alert = first.alerts[0]
     assert alert.status == "tight" and alert.severity == "warning"
-    assert alert.key == f"low:{TODAY.isoformat()}:1"
+    assert alert.key == f"low:{TODAY.isoformat()}:2"  # 1 cautious, 2 tight, 3 trouble
     assert alert.title == "Tight: Rent leaves in 9 days"
     assert alert.body == (
         "Rent ($900) leaves in 9 days. At your usual pace you'd be down to about $20 on Thu, Jan 7,"
@@ -96,7 +96,7 @@ def test_getting_worse_warns_again_and_flickering_does_not() -> None:
     trouble_runway = golden(pay_day=12)  # pay a day late: below $0 on day 11
     assert trouble_runway["status"] == "trouble"
     worse = decide(TODAY, trouble_runway, [], tight.state)
-    assert [a.key for a in worse.alerts] == [f"low:{TODAY.isoformat()}:2"]
+    assert [a.key for a in worse.alerts] == [f"low:{TODAY.isoformat()}:3"]
     assert worse.alerts[0].title.startswith("Trouble: you could go below $0 around")
     assert decide(TODAY, golden(), [], worse.state).alerts == []  # back to Tight: not worse
     clear = golden(balance=400000)
@@ -202,3 +202,71 @@ def test_fake_push_only_runs_against_a_local_database(monkeypatch: Any) -> None:
         assert not isinstance(pusher_for(), FakePusher)
     finally:
         get_settings.cache_clear()
+
+
+def _cautious() -> dict[str, Any]:
+    return {
+        **golden(balance=200000),
+        "status": "tight",
+        "amount_to_keep_buffer_minor": 0,
+        "cautious_daily_spend_minor": 3050,
+        "first_below": {"zero": None, "buffer": None,
+                        "cautious_zero": {"day": 20, "date": "2027-01-17"}},
+    }  # fmt: skip
+
+
+def test_cautious_then_real_tight_warns_again() -> None:
+    first = decide(TODAY, _cautious(), [], AlertState())
+    assert [(a.data["variant"], a.key) for a in first.alerts] == [
+        ("cautious", f"low:{TODAY.isoformat()}:1")
+    ]
+    worse = decide(TODAY, golden(), [], first.state)  # now short at the usual pace: add $80
+    assert [(a.data["variant"], a.key) for a in worse.alerts] == [
+        ("tight", f"low:{TODAY.isoformat()}:2")
+    ]
+    assert decide(TODAY, _cautious(), [], worse.state).alerts == []  # better again: quiet
+
+
+def test_low_balance_names_the_bill_s_own_day() -> None:
+    due_today = decide(TODAY, golden(rent_day=0), [rent(0)], AlertState()).alerts
+    low = next(a for a in due_today if a.type == "low_balance")
+    assert "Rent ($900) leaves today" in low.body and "tomorrow" not in low.body
+    overdue = decide(TODAY, golden(rent_day=-2), [rent(-2)], AlertState()).alerts
+    low = next(a for a in overdue if a.type == "low_balance")
+    assert "Rent ($900) was due on Sat, Dec 26" in low.body and "leaves" not in low.body
+    assert low.data["slots"]["when"] is None and low.data["slots"]["bill"] is None
+
+
+def test_the_writer_only_places_code_s_figures() -> None:
+    from pipelines.night_watch.writer import check
+
+    slots = {"bill": "Rent", "amount": "$900", "when": "in 9 days", "low_amount": "$20",
+             "low_when": "on Thu, Jan 7", "keep": "$80", "buffer": "$100"}  # fmt: skip
+    good = (
+        "At your usual pace you'd be down to about {low_amount} {low_when}. Adding {keep} keeps"
+        " your {buffer} buffer, and you won't be caught short."
+    )
+    assert check("Money gets tight soon", good, "tight", slots)
+    for extra in ("Add 5 more.", "Add ٣.", "About ½.", "三百.", "Fifth time.",
+                  "In rupees.", "Hundreds left.", "In USD.", "A few k.", "₽.", "See t.me/x.",
+                  "Visit example.org.", "Before payday."):  # fmt: skip
+        assert not check("Money gets tight soon", f"{good} {extra}", "tight", slots), extra
+    swapped = (
+        "You'd reach {low_amount} {low_when}. Setting aside {buffer} protects your {keep} cushion."
+    )
+    assert not check("Heads up", swapped, "tight", slots)
+    twice = good + " Remember {keep}."
+    assert not check("Heads up", twice, "tight", slots)
+
+
+def test_a_reworded_notice_keeps_the_caveats_word_for_word() -> None:
+    from pipelines.night_watch import job
+    from pipelines.night_watch.writer import Phrased
+
+    runway = {**golden(), "rough": True}
+    alert = decide(TODAY, runway, [], AlertState()).alerts[0]
+    assert alert.body.endswith("This is a rough guess until there's more history.")
+
+    phrased = job.merge_phrased(alert, Phrased("Money gets tight", "Reworded."))
+    assert phrased.title == "Money gets tight"
+    assert phrased.body == "Reworded. This is a rough guess until there's more history."
