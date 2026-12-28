@@ -283,7 +283,7 @@ def _low_alert(
         z_date = T.day_text(date.fromisoformat(first_below["zero"]["date"]))
         title = f"Trouble: you could go below {zero} around {z_date}"
         body = f"At your usual pace you'd go below {zero} around {z_date}"
-        if bill and not overdue:
+        if bill and bill.get("due_on") == first_below["zero"]["date"]:
             body += f", when {bill_name} ({bill_amount}) leaves."
         elif bill:
             body += f". {bill_name} ({bill_amount}) {bill_phrase}."
@@ -312,7 +312,12 @@ def _low_alert(
         title = f"Tight: a pricier stretch could take you below {zero}"
         body = f"If spending runs high (about {per_day} a day), you could go below {zero}"
         body += f" around {cz_text}"
-        body += f", when {bill_name} leaves." if bill and not overdue else "."
+        if bill and cz and bill.get("due_on") == cz["date"]:
+            body += f", when {bill_name} leaves."
+        elif bill:
+            body += f". {bill_name} ({bill_amount}) {bill_phrase}."
+        else:
+            body += "."
         full = "A pricier stretch could take your money below zero soon."
 
     caveats = ""
