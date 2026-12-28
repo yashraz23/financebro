@@ -5,8 +5,10 @@ Every write runs as the user (RLS) and every amount is integer minor units in a 
 
 import json
 from datetime import UTC, date, datetime, time, timedelta
+from functools import lru_cache
 from typing import Annotated, Any, Literal
 from uuid import UUID
+from zoneinfo import available_timezones
 
 from fastapi import APIRouter, HTTPException, status
 from pydantic import AfterValidator, BaseModel, Field, field_validator
@@ -51,7 +53,23 @@ def _spent_date(value: date) -> date:
     return value
 
 
+@lru_cache
+def _zones() -> frozenset[str]:
+    return frozenset(available_timezones())
+
+
+def _time_zone(value: str | None) -> str | None:
+    """An IANA name like "America/Chicago" (a bad one would silently fall back to UTC and send
+    reminders at the wrong hour)."""
+    if value is None:
+        return None
+    if value not in _zones():
+        raise ValueError("pick a time zone like America/Chicago")
+    return value
+
+
 SafeText = Annotated[str, AfterValidator(_safe_text)]
+TimeZone = Annotated[str, AfterValidator(_time_zone)]
 DueDate = Annotated[date, AfterValidator(_due_date)]
 SpentDate = Annotated[date, AfterValidator(_spent_date)]
 BillType = Literal[
@@ -108,7 +126,7 @@ class Onboarding(BaseModel):
     age_confirmed: Literal[True]  # the one required answer (SPEC §1: 18 or older)
     country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
     home_currency: str | None = None
-    time_zone: SafeText | None = Field(default=None, max_length=64)
+    time_zone: TimeZone | None = Field(default=None, max_length=64)
     income_pattern: Literal["regular", "varies", "fixed", "none"] | None = None
     help_first: Literal["spending", "bills", "splits", "taxes"] | None = None
     balance_minor: int | None = Field(default=None, ge=-MAX_MINOR, le=MAX_MINOR)

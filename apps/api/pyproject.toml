@@ -17,6 +17,7 @@ dependencies = [
     "pywebpush==2.5.0",
     "icalendar>=7.3,<8",
     "recurring-ical-events>=3.10,<4",
+    "tzdata>=2026.6",
 ]
 
 [dependency-groups]
