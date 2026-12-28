@@ -32,14 +32,14 @@ from sqlalchemy.orm import Session
 from core.auth import Claims
 from core.brand import brand
 from core.config import get_settings
-from core.crypto import DecryptFailed, available, decrypt
+from core.crypto import DecryptFailed, decrypt
 from core.db import get_engine, user_session
 from core.llm import OpenRouter
 from money.ledger import balance
 from pipelines.night_watch import rules
 from pipelines.night_watch import text as T
 from pipelines.night_watch.email import Notice, Sender, compose, sender_for
-from pipelines.night_watch.push import Pusher, Subscription, WebPusher
+from pipelines.night_watch.push import Pusher, Subscription, pusher_for
 from pipelines.night_watch.writer import OpenRouterWriter, Writer
 from services import splits
 from services.runway import _zone, build_runway, load_inputs
@@ -92,8 +92,7 @@ def default_deps() -> Deps:
         if s.night_watch_writer == "auto" and s.openrouter_api_key_strict
         else None
     )
-    pusher = WebPusher() if WebPusher.available() and available() else None
-    return Deps(pusher=pusher, sender=sender_for(), writer=writer)
+    return Deps(pusher=pusher_for(), sender=sender_for(), writer=writer)
 
 
 def job_claims(user_id: UUID) -> Claims:

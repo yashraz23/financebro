@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     night_watch_writer: Literal["auto", "off"] = "auto"
     # Extra push hosts allowed in local/test only (a fake push service for tests).
     push_test_hosts: str = ""
+    # fake: record pushes instead of sending them (browser tests); only against a local database.
+    push_mode: Literal["auto", "fake"] = "auto"
 
     @property
     def database_is_local(self) -> bool:

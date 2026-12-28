@@ -184,3 +184,21 @@ def test_money_formatting_rounds_the_safe_way() -> None:
     assert T.money(1234, "JPY") == "¥1,234"
     assert T.money(1234, "KWD") == "KWD 1.234"
     assert T.day_text(date(2027, 1, 6)) == "Wed, Jan 6"
+
+
+def test_fake_push_only_runs_against_a_local_database(monkeypatch: Any) -> None:
+    from core.config import get_settings
+    from pipelines.night_watch.push import FakePusher, pusher_for
+
+    monkeypatch.setenv("PUSH_MODE", "fake")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://api_user:x@127.0.0.1:54322/postgres")
+    get_settings.cache_clear()
+    try:
+        assert isinstance(pusher_for(), FakePusher)
+        monkeypatch.setenv(
+            "DATABASE_URL", "postgresql+psycopg://api_user:x@db.example.com/postgres"
+        )
+        get_settings.cache_clear()
+        assert not isinstance(pusher_for(), FakePusher)
+    finally:
+        get_settings.cache_clear()

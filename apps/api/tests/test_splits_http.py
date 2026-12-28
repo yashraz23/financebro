@@ -5,7 +5,7 @@ the balance). Fresh users per module, deleted afterwards. Needs the local stack.
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -20,6 +20,11 @@ from main import app
 pytestmark = pytest.mark.db
 
 PASSWORD = "Splits-test-1"
+
+
+def _today() -> date:
+    """The server's today for these users (no time zone set, so UTC), not this machine's."""
+    return datetime.now(UTC).date()
 
 
 @dataclass(frozen=True)
@@ -170,7 +175,7 @@ def test_two_people_share_an_expense_and_agree(
                 "currency": "USD",
                 "payer_member_id": ana,
                 "participants": [{"member_id": ana}, {"member_id": bea}],
-                "occurred_on": date.today().isoformat(),
+                "occurred_on": _today().isoformat(),
                 "record_on_account_id": a.account_id,
             },
         ),
@@ -197,7 +202,7 @@ def test_two_people_share_an_expense_and_agree(
                 "to_member_id": ana,
                 "amount_minor": 3000,
                 "currency": "USD",
-                "occurred_on": date.today().isoformat(),
+                "occurred_on": _today().isoformat(),
             },
         ),
         201,
@@ -225,7 +230,7 @@ def test_two_people_share_an_expense_and_agree(
                 "currency": "USD",
                 "payer_member_id": ana,
                 "participants": [{"member_id": ana}, {"member_id": bea}],
-                "occurred_on": date.today().isoformat(),
+                "occurred_on": _today().isoformat(),
             },
         )
     )
@@ -252,7 +257,7 @@ def test_two_people_share_an_expense_and_agree(
                 "currency": "USD",
                 "payer_member_id": bea,
                 "participants": [{"member_id": bea}],
-                "occurred_on": date.today().isoformat(),
+                "occurred_on": _today().isoformat(),
             },
         ).status_code
         == 403
@@ -285,7 +290,7 @@ def test_split_methods_round_by_seat_order(
         client.post(f"/groups/{gid}/members", headers=a.auth, json={"display_name": name})
     g = _group(client, a, gid)
     seats = [m["id"] for m in g["members"]]
-    today = date.today().isoformat()
+    today = _today().isoformat()
 
     def add(method: str, total: int, values: list[int | None]) -> list[int]:
         _ok(
@@ -363,7 +368,7 @@ def test_repeats_post_once_and_guests_can_be_paid(
         client.post(f"/groups/{gid}/members", headers=a.auth, json={"display_name": "Kim"}), 201
     )["id"]
     ana = _group(client, a, gid)["my_member_id"]
-    start = date.today() - timedelta(days=20)
+    start = _today() - timedelta(days=20)
     _ok(
         client.post(
             f"/groups/{gid}/repeats",
@@ -398,7 +403,7 @@ def test_repeats_post_once_and_guests_can_be_paid(
                 "to_member_id": kim,
                 "amount_minor": 100,
                 "currency": "USD",
-                "occurred_on": date.today().isoformat(),
+                "occurred_on": _today().isoformat(),
             },
         ),
         201,
@@ -585,7 +590,7 @@ def test_bad_input_is_refused_not_a_server_error(
             "payer_member_id": me,
             "split_method": "shares",
             "participants": [{"member_id": me, "value": 2**31}],
-            "occurred_on": date.today().isoformat(),
+            "occurred_on": _today().isoformat(),
         },
     )
     assert huge.status_code == 422
@@ -617,7 +622,7 @@ def test_only_the_payer_changes_money_on_an_expense_in_their_spending(
         "currency": "USD",
         "payer_member_id": seat_a,
         "participants": [{"member_id": seat_a}, {"member_id": seat_b}],
-        "occurred_on": date.today().isoformat(),
+        "occurred_on": _today().isoformat(),
     }
     eid = _ok(
         client.post(
@@ -657,7 +662,7 @@ def test_group_list_says_when_payments_are_still_open(
         201,
     )
     gid, ana, (bo, cy) = made["id"], made["my_member_id"], made["guest_ids"]
-    today = date.today().isoformat()
+    today = _today().isoformat()
     # Bo paid $20 for Ana; Ana paid $20 for Cy: Ana is even overall but still owes Bo.
     for payer, share in ((bo, ana), (ana, cy)):
         _ok(

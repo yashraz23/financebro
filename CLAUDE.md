@@ -9,11 +9,14 @@ disagree. The app's name lives only in `brand.json`.
 - `pnpm install; pnpm dev`: starts Docker if needed, local Supabase, then web :3000 and API :8000.
   Demo logins: `maya|devon|rosa|walt@demo.test`, password `demo-pass-1`. Mailpit: :54324.
 - Web (`apps/web`): `pnpm --filter web lint | typecheck | test | build | e2e` (with an OpenRouter
-  key set, run the API with `READER_MODE=fake` for e2e, or tests spend on the real reader)
+  key set, run the API with `READER_MODE=fake PUSH_MODE=fake` for e2e, or tests spend on the real
+  reader and call real push services)
 - API (`apps/api`): `uv run ruff check .`, `uv run ruff format .`, `uv run mypy .`,
   `uv run pytest -m "not db"` (offline), `uv run pytest -m db` (needs the stack)
 - Database: `pnpm exec supabase migration new <name>`, `pnpm db:reset`, `pnpm db:test` (pgTAP)
 - Demo data: `uv run python -m demo.seed --reset` (in apps/api; local stack only)
+- Night Watch: `uv run python -m pipelines.night_watch [--user EMAIL] [--now ISO]` (in apps/api;
+  local stack only). Emails land in Mailpit; hosted keys come from `node scripts/env.mjs --hosted-keys`
 - Screenshot eval: `pnpm eval:screens` (re-render `evals/screenshots`), then in apps/api
   `uv run python -m pipelines.inbox.eval` (needs `OPENROUTER_API_KEY`; `--fake` checks the harness)
 - Brand: `pnpm check:brand` (no hard-coded name), `pnpm brand:rename-check` (rename works)
@@ -40,8 +43,10 @@ disagree. The app's name lives only in `brand.json`.
   Its contract is `docs/money-core.md`: change the contract first, then the code, and keep the
   goldens in `tests/money/test_goldens.py` and the independent `tests/money/oracle/` passing.
 - User requests reach the database only through `core/db.py` (`get_user_db` / `user_session`).
-  Only `demo/` and `pipelines/` may import `core/admin_db.py` (tested); `pipelines/inbox` serves
-  user requests and may not. Routes take `db: UserDb` (commits before the response is sent).
+  Only `demo/` and `pipelines/night_watch/__main__.py` may import `core/admin_db.py` (tested).
+  Routes take `db: UserDb` (commits before the response is sent). Night Watch works per user
+  in `user_session` and switches to the `night_watch` role (NOLOGIN, no RLS bypass) only for
+  its own writes, in `job.py` and `notices.py` (tested; D-020).
 - Every new table: RLS enabled and forced, `revoke all` from anon/authenticated/service_role,
   grant only what's needed to `authenticated`, `(select auth.uid())` policies, composite FKs to
   the owner. `supabase/tests/rls_catalog.test.sql` fails CI otherwise. Add rows for it to
@@ -73,6 +78,11 @@ disagree. The app's name lives only in `brand.json`.
 - Server Actions cap bodies at 1 MB; images go through `app/(app)/inbox/upload/route.ts`.
 - Editing through shell scripts: backslashes in tool input arrive single (build them with
   `chr(92)`), and the Write tool turns unicode escapes into the characters; ruff flags RUF001.
+- Headless Chromium can't grant the notifications permission: e2e tests stand in for
+  `Notification.permission` and `PushManager` (`e2e/notifications.spec.ts`), and the API runs
+  with `PUSH_MODE=fake` (local database only) so no test calls a real push service.
+- Server dates: anything without a time zone uses UTC, so tests compare against
+  `datetime.now(UTC).date()`, never `date.today()` (they disagree in the evening in the US).
 - Local auth signs ES256 tokens; the API refuses HS256. PyJWT waits 30 s before refetching keys
   for an unknown key id.
 

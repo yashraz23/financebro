@@ -48,6 +48,10 @@ Supabase's built-in email only delivers to project team members, 2 per hour (DEC
    | `DATABASE_URL` | `postgresql+psycopg://api_user.<project-ref>:<password>@<pooler-host>:5432/postgres?sslmode=require` |
    | `WEB_ORIGIN` | `https://<web>.vercel.app` |
    | `OPENROUTER_API_KEY` | the reader's key (see 2a). Without it uploads say reading isn't set up |
+   | `OPENROUTER_API_KEY_STRICT` | optional, the writer's strict key (see 2b) |
+   | `JOB_TOKEN`, `SECRETS_KEYS`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | from `node scripts/env.mjs --hosted-keys` (see 2b) |
+   | `VAPID_SUBJECT` | `mailto:` plus an address push services can contact |
+   | `EMAIL_TRANSPORT`, `EMAIL_FROM`, `RESEND_API_KEY` | `resend`, a sender on your verified domain, the Resend key (see 2b) |
 
    Use the **session pooler** host from Supabase's Connect panel (port 5432): Render has no
    outbound IPv6, and the pooler's transaction mode can't hold the per-request role switch's
@@ -75,6 +79,61 @@ Supabase's built-in email only delivers to project team members, 2 per hour (DEC
    added = 0, hidden instructions followed = 0. Compare another model with `--model <id>`.
 4. **Supabase → Integrations → Cron:** the migration enables pg_cron and schedules
    `sweep-upload-images` (every 5 minutes) and `cron-history-cleanup`. Check both jobs are listed.
+
+### 2b. Night Watch (reminders, push, email, M5)
+
+1. **Keys.** On your own computer run `node scripts/env.mjs --hosted-keys`. It prints a fresh
+   `JOB_TOKEN`, `SECRETS_KEYS`, `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` once and saves them
+   nowhere. Paste them into Render and keep `JOB_TOKEN` for step 4. Never reuse the local values.
+   Changing `VAPID_*` later stops every saved device until it is turned on again. Changing
+   `SECRETS_KEYS` also needs care: put the new key first and keep the old one after it
+   (`k2:...,k1:...`) until everything is re-saved.
+2. **Email** goes through Resend over HTTPS, because Render's free tier blocks email ports. Verify
+   a sending domain in Resend, create an API key that can only send, then set
+   `EMAIL_TRANSPORT=resend`, `EMAIL_FROM=notices@<your domain>` and `RESEND_API_KEY`. The subject
+   only says how many notices there are ("2 new notices from" the app name), never names or
+   amounts.
+3. **Writer (optional).** `OPENROUTER_API_KEY_STRICT` is a second OpenRouter key whose guardrail
+   turns Safety Retention off, so the writer stays strict zero-retention. Without it, every notice
+   uses its plain template. The numbers are the same either way, because code fills them in.
+4. **The hourly trigger** (Supabase SQL editor). This is a one-time setup, kept out of the
+   migrations because it needs the API URL and the token:
+
+   ```sql
+   create extension if not exists pg_net;
+   select vault.create_secret('https://<api>.onrender.com', 'night_watch_api_url');
+   select vault.create_secret('<JOB_TOKEN from step 1>', 'night_watch_job_token');
+
+   -- :00 wakes the free instance (about a minute); :03 runs the job; :33 is the retry.
+   select cron.schedule('night-watch-wake', '0 * * * *', $$
+     select net.http_get(
+       url := (select decrypted_secret from vault.decrypted_secrets where name = 'night_watch_api_url') || '/health',
+       timeout_milliseconds := 5000)
+   $$);
+   select cron.schedule('night-watch-run', '3,33 * * * *', $$
+     select net.http_post(
+       url := (select decrypted_secret from vault.decrypted_secrets where name = 'night_watch_api_url') || '/jobs/night-watch',
+       headers := jsonb_build_object(
+         'Content-Type', 'application/json',
+         'X-Job-Token', (select decrypted_secret from vault.decrypted_secrets where name = 'night_watch_job_token')),
+       body := '{}'::jsonb,
+       timeout_milliseconds := 90000)
+   $$);
+   ```
+
+   The route answers 202 straight away and does the work in the background. Running it twice is
+   safe: each person gets one run a day, and each alert one push and one email. While a request
+   waits to be sent, pg_net keeps its headers in `net.http_request_queue`, where any database
+   login can read them. That is acceptable for the API's own token, but rotate it if a database
+   login leaks. To debug, read `net._http_response` (kept 6 hours) and `cron.job_run_details`.
+   The migration already schedules `sweep-night-watch` (daily at 03:17 UTC, deletes alerts older
+   than 180 days and run markers older than 30 days).
+5. **Free-plan hours:** with the hourly trigger, the instance is awake about 48 minutes of every
+   hour, roughly 600 of the free 750 hours a month. Move to an always-on plan before strangers
+   use it (SPEC §11).
+6. **Check it:** sign in on a phone, open More → Notifications and reminders, turn on
+   notifications and press "Send a test notice". In Supabase, check that `night-watch-wake`,
+   `night-watch-run` and `sweep-night-watch` are listed under Integrations → Cron.
 
 ## 3. Vercel (web)
 

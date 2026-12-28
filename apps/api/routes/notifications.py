@@ -12,12 +12,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from core import crypto
 from core.auth import Claims, current_user
 from core.config import get_settings
 from core.db import UserDb, affected
 from pipelines.night_watch import notices
-from pipelines.night_watch.push import WebPusher
+from pipelines.night_watch.push import pusher_for
 from routes.entries import SafeText, TimeZone
 
 router = APIRouter(tags=["notifications"])
@@ -103,7 +102,7 @@ def get_settings_view(db: UserDb) -> dict[str, Any]:
     ).mappings()
     return {
         **{k: (v.isoformat() if isinstance(v, time) else v) for k, v in prefs.items()},
-        "push_available": WebPusher.available() and crypto.available(),
+        "push_available": pusher_for() is not None,
         "vapid_public_key": s.vapid_public_key or None,
         "email_available": s.email_transport != "off",
         "devices": [
@@ -198,8 +197,7 @@ def stop_all(db: UserDb) -> dict[str, Any]:
 
 @router.post("/notifications/test")
 def test_notice(claims: Annotated[Claims, Depends(current_user)], db: UserDb) -> dict[str, Any]:
-    pusher = WebPusher() if WebPusher.available() and crypto.available() else None
     try:
-        return notices.send_test(db, str(claims.user_id), pusher)
+        return notices.send_test(db, str(claims.user_id), pusher_for())
     except notices.NoticeError as error:
         raise _refuse(error) from None

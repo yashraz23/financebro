@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 import requests
 from pywebpush import WebPushException, webpush
 
+from core import crypto
 from core.config import get_settings
 
 PUSH_HOSTS = ("fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com")
@@ -142,3 +143,12 @@ class FakePusher:
             self.sent = []
         self.sent.append((sub.id, payload, topic))
         return self.result
+
+
+def pusher_for() -> Pusher | None:
+    """The real pusher when VAPID and encryption keys are set; a recorder in local browser tests
+    (PUSH_MODE=fake, refused unless the database is local); otherwise none (push is off)."""
+    s = get_settings()
+    if s.push_mode == "fake" and s.database_is_local:
+        return FakePusher()
+    return WebPusher() if WebPusher.available() and crypto.available() else None
