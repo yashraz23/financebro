@@ -10,7 +10,7 @@ disagree. The app's name lives only in `brand.json`.
   Demo logins: `maya|devon|rosa|walt@demo.test`, password `demo-pass-1`. Mailpit: :54324.
 - Web (`apps/web`): `pnpm --filter web lint | typecheck | test | build | e2e` (with an OpenRouter
   key set, run the API with `READER_MODE=fake PUSH_MODE=fake` for e2e, or tests spend on the real
-  reader and call real push services)
+  reader and Bill Spotter and call real push services)
 - API (`apps/api`): `uv run ruff check .`, `uv run ruff format .`, `uv run mypy .`,
   `uv run pytest -m "not db"` (offline), `uv run pytest -m db` (needs the stack)
 - Database: `pnpm exec supabase migration new <name>`, `pnpm db:reset`, `pnpm db:test` (pgTAP)

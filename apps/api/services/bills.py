@@ -172,8 +172,10 @@ def repeat_rule(repeat: str, anchor: date) -> dict[str, Any] | None:
 
 
 def insert_bill(db: Session, currency: str, bill: dict[str, Any], account_id: str | None) -> UUID:
-    """`bill`: name, amount_minor, type, repeat, due_on (already validated)."""
-    rule = repeat_rule(bill["repeat"], bill["due_on"])
+    """`bill`: name, amount_minor, type, repeat, due_on (already validated), and optionally
+    anchor_on, the day the schedule counts from when it isn't the first due date (a bill on the
+    31st whose next date is Feb 28 stays on the 31st)."""
+    rule = repeat_rule(bill["repeat"], bill.get("anchor_on") or bill["due_on"])
     bill_id: UUID = db.execute(
         text(
             "insert into public.bills (name, amount_minor, currency, type, repeat_rule,"

@@ -1,5 +1,7 @@
 """Calendar import and suggested bills (SPEC §7.3; DECISIONS D-022)."""
 
+import threading
+import time
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -43,9 +45,34 @@ FETCH_MESSAGES = {
 
 
 def get_spotter() -> Spotter | None:
-    """The model when the strict key is set (D-012); otherwise the word list stands in."""
-    key = get_settings().openrouter_api_key_strict
-    return OpenRouterSpotter(OpenRouter(key)) if key else None
+    """The model when the strict key is set (D-012); otherwise the word list stands in. Browser
+    tests run with READER_MODE=fake, which keeps the Spotter off too (local database only)."""
+    s = get_settings()
+    if not s.openrouter_api_key_strict or (s.reader_mode == "fake" and s.database_is_local):
+        return None
+    return OpenRouterSpotter(OpenRouter(s.openrouter_api_key_strict))
+
+
+UPLOADS_PER_HOUR = 10
+_recent: dict[str, list[float]] = {}
+_recent_lock = threading.Lock()
+
+
+def _too_many(user_id: str) -> bool:
+    """A few calendar reads an hour per person in this process: each costs seconds of CPU."""
+    now = time.monotonic()
+    with _recent_lock:
+        times = [t for t in _recent.get(user_id, []) if now - t < 3600]
+        if len(times) >= UPLOADS_PER_HOUR:
+            _recent[user_id] = times
+            return True
+        _recent[user_id] = [*times, now]
+        return False
+
+
+def _limit(user_id: str) -> None:
+    if _too_many(user_id):
+        raise HTTPException(429, "That's a lot of calendar imports. Try again in an hour.")
 
 
 def _spotter_for(db: Any) -> Spotter | None:
@@ -89,6 +116,7 @@ async def import_ics(
     request: Request, claims: Annotated[Claims, Depends(current_user)]
 ) -> dict[str, Any]:
     """An exported .ics file: read once, never kept (only the suggestions it makes are)."""
+    _limit(str(claims.user_id))
     declared = request.headers.get("content-length")
     if declared is not None and declared.isdigit() and int(declared) > MAX_ICS_BYTES:
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, ICS_MESSAGES["ics_too_large"])
@@ -125,6 +153,7 @@ def connect_google(
 ) -> dict[str, Any]:
     """The "Secret address in iCal format": checked, read now, then kept encrypted and read once a
     day by Night Watch. It's never shown again or logged."""
+    _limit(str(claims.user_id))
     address = google.parse_address(body.url)
     if address is None:
         raise HTTPException(

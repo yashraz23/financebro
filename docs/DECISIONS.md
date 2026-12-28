@@ -674,9 +674,14 @@ and in repeat charges (M5 part 2).
   the address is rebuilt from its parts before use. It's stored encrypted, never shown again or
   logged, and Night Watch reads it once a day. Disconnecting tells the person to reset it in
   Google too.
-- **The file is untrusted.** Before parsing: 1 MB (upload) or 2 MB (Google), at most 2,000
-  events, nesting no deeper than 4, only daily, weekly, monthly or yearly rules with an interval of
-  400 or less, and continuation lines unfolded first so nothing hides. Repeat rules are never
+- **The file is untrusted.** Before parsing, lines are unfolded and named exactly as the parser
+  does it, then: 1 MB (upload) or 2 MB (Google), at most 2,000 events, nesting no deeper than 4,
+  only daily, weekly, monthly or yearly rules with an interval of 400 or less, and every
+  VTIMEZONE dropped (only dates are used, and the parser caches every zone for the life of the
+  process). At most 10 calendar reads an hour per person. A rule with BY* parts that change the
+  dates (the 2nd Tuesday, the 1st and 15th) is skipped rather than given wrong dates, and a
+  COUNT-limited series that has ended isn't suggested. Suggestions keep the event's own day, so a
+  bill on the 31st stays on the 31st. An event that looks like an existing bill isn't suggested. Repeat rules are never
   expanded from the file: the bill's repeat (weekly, every 2 weeks, monthly, yearly) is read from
   the rule, and its next date comes from the money core's schedule code. The Google fetch follows
   no redirects, uses no proxy, and stops at 2 MB or 15 s.
@@ -688,9 +693,12 @@ and in repeat charges (M5 part 2).
   the dates come from the event. Unknown or repeated refs in the reply are dropped. It uses the
   strict key (D-012), at most 20 batches of 25 events per person per month, and stops near the
   app-wide cap. Past either limit, or with no strict key, a word list decides instead, so it
-  always works and never spends.
+  always works and never spends: a clear bill word (rent, insurance, subscription, ...) is
+  enough, while a vague one (pay, due, water) needs a stated amount too. `READER_MODE=fake` keeps
+  the Spotter off as well, so browser tests never spend.
 - **Seen once.** `calendar_seen` keeps a keyed hash of each event checked (never its text), so a
-  daily refresh or a re-upload sends nothing twice. Suggestions are proposals in Lane 3
+  daily refresh or a re-upload sends nothing twice. Both it and the suggestion keys are looked up
+  under every key in `SECRETS_KEYS`, so a key rotation doesn't bring anything back. Suggestions are proposals in Lane 3
   ('night_watch'), keyed by the event, not the upload, so they're never suggested twice.
   "Add as a bill" goes through the same code as typing one in, once (rule 3). "Not a bill" clears
   the event's text from the proposal and keeps only what stops it coming back (§7.3: store only
@@ -700,7 +708,8 @@ and in repeat charges (M5 part 2).
   injection risk. The rule: 3 or more plain posted purchases from one merchant in the last 120
   days, about a month (25-35 days) or a week (6-8 days) apart, within 10% of the latest amount,
   still recent, and no existing bill with a similar name. Shared expenses, bill payments already
-  linked to a bill, transfers, holds and excluded one-offs are left out, so adding one never
-  counts money twice (§6).
+  linked to a bill, transfers, holds and excluded one-offs are left out, so no charge is counted
+  as two things. Past charges of a confirmed repeat bill stay in daily spend until they age out
+  of its 56 days, so the Runway is slightly cautious for up to 8 weeks.
 - **Not done here:** pending suggestions don't expire yet, and nothing checks for rising prices
   (M7).

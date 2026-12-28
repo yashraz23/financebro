@@ -46,6 +46,7 @@ class Found:
     repeat: str  # monthly | weekly
     next_on: date
     count: int
+    anchor_on: date
 
 
 def find(charges: Sequence[Charge], bill_names: Sequence[str], today: date) -> list[Found]:
@@ -75,7 +76,8 @@ def find(charges: Sequence[Charge], bill_names: Sequence[str], today: date) -> l
                 break
             rule = parse_rule(repeat_rule(repeat, latest.on))
             assert rule is not None
-            ahead = occurrences(rule, today, today + timedelta(days=40))
+            after = max(today, latest.on + timedelta(days=1))  # never the day of a charge made
+            ahead = occurrences(rule, after, after + timedelta(days=40))
             if not ahead:
                 break
             found.append(
@@ -87,6 +89,7 @@ def find(charges: Sequence[Charge], bill_names: Sequence[str], today: date) -> l
                     repeat,
                     ahead[0],
                     len(recent),
+                    latest.on,
                 )
             )
             break
@@ -119,6 +122,7 @@ def propose(db: Session, today: date) -> int:
             "amount_minor": f.amount_minor,
             "currency": f.currency,
             "due_on": f.next_on.isoformat(),
+            "anchor_on": f.anchor_on.isoformat(),
             "repeat": f.repeat,
             "type": "subscription",
             "source": "repeat",

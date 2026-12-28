@@ -6,7 +6,7 @@ text from it, keeping only what stops it being suggested again (SPEC §7.3: stor
 confirmed as bills).
 """
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from money.schedule import ScheduleError, occurrences, parse_rule
+from pipelines.calendar.suggest import today_for
 from services.bills import insert_bill, repeat_rule
 
 KINDS = ("add_bill",)
@@ -72,11 +73,11 @@ def _lock(db: Session, proposal_id: UUID) -> dict[str, Any]:
     return dict(row)
 
 
-def _next_due(due_on: date, repeat: str, today: date) -> date:
+def _next_due(due_on: date, repeat: str, today: date, anchor: date | None) -> date:
     """An older suggestion's date moves to its next one, so a new bill never starts overdue."""
     if due_on >= today or repeat == "once":
         return due_on
-    rule = parse_rule(repeat_rule(repeat, due_on))
+    rule = parse_rule(repeat_rule(repeat, anchor or due_on))
     ahead = occurrences(rule, today, today + timedelta(days=400)) if rule else []
     return ahead[0] if ahead else due_on
 
@@ -88,7 +89,8 @@ def confirm(db: Session, proposal_id: UUID, edits: dict[str, Any]) -> dict[str, 
     currency = p.get("currency") or home
     if currency is None:
         raise SuggestionError(409, "Choose your currency first.")
-    today = datetime.now(UTC).date()
+    today = today_for(db)
+    anchor = date.fromisoformat(p["anchor_on"]) if p.get("anchor_on") else None
     bill = {
         "name": edits.get("name") or p["name"],
         "amount_minor": edits["amount_minor"] if "amount_minor" in edits else p.get("amount_minor"),
@@ -96,7 +98,10 @@ def confirm(db: Session, proposal_id: UUID, edits: dict[str, Any]) -> dict[str, 
         "repeat": edits.get("repeat") or p.get("repeat") or "monthly",
         "due_on": edits.get("due_on") or date.fromisoformat(p["due_on"]),
     }
-    bill["due_on"] = _next_due(bill["due_on"], bill["repeat"], today)
+    if "due_on" in edits or "repeat" in edits:
+        anchor = None  # the person chose the schedule: it counts from their date
+    bill["due_on"] = _next_due(bill["due_on"], bill["repeat"], today, anchor)
+    bill["anchor_on"] = anchor
     try:
         bill_id = insert_bill(db, currency, bill, None)
     except ScheduleError:

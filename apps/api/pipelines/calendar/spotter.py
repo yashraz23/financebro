@@ -43,6 +43,8 @@ KEYWORDS: dict[str, str] = {
     "tax": "tax", "estimated tax": "tax",
     "bill": "other", "payment": "other", "pay": "other", "due": "other", "invoice": "other",
 }  # fmt: skip
+# Words that only suggest a bill when the event also states an amount.
+WEAK = {"pay", "payment", "due", "statement", "water", "electric", "renewal", "premium"}
 _WORDS = re.compile(
     r"\b(" + "|".join(sorted((re.escape(k) for k in KEYWORDS), key=len, reverse=True)) + r")\b",
     re.IGNORECASE,
@@ -136,8 +138,12 @@ class KeywordSpotter:
     ) -> tuple[dict[int, Verdict] | None, Usage | None]:
         verdicts = {}
         for c in items:
-            words = _WORDS.findall(c.name)
-            verdicts[c.ref] = Verdict(bool(words), _type_of(words))
+            words = [w.lower() for w in _WORDS.findall(c.name)]
+            strong = any(w not in WEAK for w in words)
+            # "Pay", "due" or "water" alone isn't a bill; with a stated amount it probably is.
+            verdicts[c.ref] = Verdict(
+                strong or (bool(words) and c.amount_minor is not None), _type_of(words)
+            )
         return verdicts, None
 
 
@@ -187,8 +193,9 @@ class OpenRouterSpotter:
         except (ValueError, KeyError, TypeError):
             return None, reply.usage
         rows = [i for i in raw if isinstance(i, dict)] if isinstance(raw, list) else []
+        rows = [i for i in rows if type(i.get("ref")) is int]  # not a bool, a float or a list
         sent = {c.ref for c in items}
-        times = Counter(i.get("ref") for i in rows)
+        times = Counter(i["ref"] for i in rows)
         verdicts: dict[int, Verdict] = {}
         for item in rows:
             ref = item.get("ref")

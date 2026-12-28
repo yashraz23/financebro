@@ -101,7 +101,7 @@ def default_deps() -> Deps:
     )
     spotter = (
         OpenRouterSpotter(OpenRouter(s.openrouter_api_key_strict))
-        if s.openrouter_api_key_strict
+        if s.openrouter_api_key_strict and not (s.reader_mode == "fake" and s.database_is_local)
         else None
     )
     return Deps(pusher=pusher_for(), sender=sender_for(), writer=writer, spotter=spotter)
@@ -209,6 +209,11 @@ def find_bills(c: Candidate, today: date, deps: Deps, engine: Engine, report: Re
         with _session(engine, c.user_id) as db:
             _as_user(db, c.user_id)
             repeat_charges.propose(db, today)  # as the user: suggestions are their proposals
+    except Exception as exc:
+        report.failed("repeats", exc)
+    try:
+        with _session(engine, c.user_id) as db:
+            _as_user(db, c.user_id)
             db.execute(text("set local role night_watch"))
             due = (
                 db.execute(
@@ -228,7 +233,7 @@ def find_bills(c: Candidate, today: date, deps: Deps, engine: Engine, report: Re
                     {"d": today, "i": due["id"]},
                 )
     except Exception as exc:
-        report.failed("repeats", exc)
+        report.failed("calendar", exc)
     if due is None:
         return
     try:
@@ -250,6 +255,8 @@ def find_bills(c: Candidate, today: date, deps: Deps, engine: Engine, report: Re
                     events = read_events(fetched.body, today, google.MAX_BYTES)
                 except IcsError as bad:
                     error = bad.code
+                except Exception:
+                    error = "ics_unreadable"  # shown to the person; nothing from the file logged
         with _session(engine, c.user_id) as db:
             _as_user(db, c.user_id)
             if events and address is not None:  # as the user: suggestions are their proposals

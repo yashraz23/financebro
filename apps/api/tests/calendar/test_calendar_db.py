@@ -220,3 +220,104 @@ def test_only_a_google_secret_address_is_accepted(
     _, auth = people[0]
     for url in ("https://evil.example/basic.ics", SECRET.replace("https", "http"), SECRET + "x"):
         assert client.post("/calendar/google", headers=auth, json={"url": url}).status_code == 422
+
+
+def test_an_existing_bill_isn_t_suggested_again_and_a_31st_stays_a_31st(
+    client: TestClient, people: list[tuple[str, dict[str, str]]]
+) -> None:
+    _, auth = people[0]
+    made = client.post(
+        "/bills",
+        headers=auth,
+        json={"name": "Pay rent $900", "amount_minor": 90000, "due_on": "2027-01-01"},
+    )
+    assert made.status_code == 201
+    last_day = (
+        b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:end-of-month\r\nDTSTART;VALUE=DATE:20260131\r\n"
+        b"RRULE:FREQ=MONTHLY\r\nSUMMARY:Car loan payment\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+    assert _upload(client, auth, SAMPLE).status_code == 200
+    assert _upload(client, auth, last_day).status_code == 200
+    shown = client.get("/bills/suggestions", headers=auth).json()
+    assert "Pay rent $900" not in {s["name"] for s in shown}  # already a bill
+    loan = next(s for s in shown if s["name"] == "Car loan payment")
+    client.post(f"/bills/suggestions/{loan['id']}/confirm", headers=auth, json={})
+    bill = next(
+        b for b in client.get("/bills", headers=auth).json() if b["name"] == "Car loan payment"
+    )
+    assert bill["repeat_rule"]["anchor_date"] == "2026-01-31"  # Feb 28 now, the 31st again later
+
+
+def test_repeat_charges_leave_out_what_the_runway_already_counts(
+    people: list[tuple[str, dict[str, str]]],
+) -> None:
+    uid, _ = people[0]
+    today = datetime.now(UTC).date()
+    with get_admin_engine().begin() as conn:
+        acct = conn.execute(
+            text(
+                "insert into public.accounts (user_id, name, type, currency)"
+                " values (:u, 'Checking', 'checking', 'USD') returning id"
+            ),
+            {"u": uid},
+        ).scalar_one()
+        bill = conn.execute(
+            text(
+                "insert into public.bills (user_id, name, currency, type, next_due_on)"
+                " values (:u, 'Rent', 'USD', 'housing', :d) returning id"
+            ),
+            {"u": uid, "d": today},
+        ).scalar_one()
+
+        def three(merchant: str, **cols: object) -> list[object]:
+            ids = []
+            for k in range(3):
+                extra = "".join(f", {c}" for c in cols)
+                values = "".join(f", :{c}" for c in cols)
+                ids.append(
+                    conn.execute(
+                        text(
+                            "insert into public.transactions (user_id, account_id, amount_minor,"  # noqa: S608 (fixed names)
+                            f" currency, kind, merchant, occurred_at, source{extra}) values"
+                            f" (:u, :a, -5000, 'USD', 'purchase', :m, :at, 'manual'{values})"
+                            " returning id"
+                        ),
+                        {
+                            "u": uid,
+                            "a": acct,
+                            "m": merchant,
+                            "at": datetime.combine(
+                                today - timedelta(days=3 + 30 * k), time(12), UTC
+                            ),
+                            **cols,
+                        },
+                    ).scalar_one()
+                )
+            return ids
+
+        three("Held Gym", status="pending")
+        three("Excluded Club", excluded_from_spend=True)
+        three("Transfer Co", transfer_group_id=uuid.uuid4())
+        for k, tid in enumerate(three("Oakview Property")):
+            conn.execute(
+                text(
+                    "insert into public.bill_occurrences (user_id, bill_id, due_on, currency,"
+                    " status, paid_transaction_id) values (:u, :b, :d, 'USD', 'paid', :t)"
+                ),
+                {"u": uid, "b": bill, "d": today - timedelta(days=30 * (k + 1)), "t": tid},
+            )
+        three("Lark Streaming")
+    only = {uuid.UUID(uid)}
+    job.run(job.Deps(), datetime.combine(today, time(8, 5), UTC), only=lambda u: u in only)
+    with get_admin_engine().connect() as conn:
+        names = [
+            r[0]
+            for r in conn.execute(
+                text(
+                    "select payload->>'name' from public.proposals where user_id = :u"
+                    " and payload->>'source' = 'repeat'"
+                ),
+                {"u": uid},
+            )
+        ]
+    assert names == ["Lark Streaming"]

@@ -16,10 +16,11 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
-from core.crypto import keyed_hash
+from core.crypto import keyed_hash, keyed_hashes
 from core.llm import Usage
 from pipelines.calendar.ics import Event
 from pipelines.calendar.spotter import BATCH, Candidate, KeywordSpotter, Spotter, candidates
+from pipelines.inbox.dedupe import similar_merchant
 
 MAX_PER_RUN = 200
 SPOTTER_CALLS_PER_MONTH = 20  # batches of 25 events: 500 new events a month per person
@@ -32,12 +33,22 @@ class Outcome:
     suggested: int = 0  # new suggestions
 
 
+def _event_text(event: Event) -> str:
+    return f"{event.uid}|{event.summary}|{event.start}|{event.rule_text}"
+
+
 def fingerprint(event: Event) -> bytes:
-    return keyed_hash(f"{event.uid}|{event.summary}|{event.start}|{event.rule_text}", "event-fp")
+    return keyed_hash(_event_text(event), "event-fp")
 
 
 def dedupe_key(event: Event) -> str:
     return "cal:" + keyed_hash(event.uid or event.summary, "event-uid").hex()[:40]
+
+
+def _all_keys(event: Event) -> list[str]:
+    """The suggestion's key under every key in SECRETS_KEYS: a rotation never brings back a
+    suggestion already handled."""
+    return ["cal:" + h.hex()[:40] for h in keyed_hashes(event.uid or event.summary, "event-uid")]
 
 
 def _calls_this_month(db: Session) -> int:
@@ -83,16 +94,23 @@ def suggest(
 ) -> Outcome:
     """Runs as the signed-in user (row-level security). Writes calendar_seen and proposals."""
     outcome = Outcome(events=len(events))
-    found = candidates(events, owner, home_currency)
-    prints = {c.ref: fingerprint(c.event) for c in found}
+    bills = [
+        r[0] for r in db.execute(text("select name from public.bills where archived_at is null"))
+    ]
+    found = [
+        c
+        for c in candidates(events, owner, home_currency)
+        if not any(similar_merchant(c.name, b) for b in bills)  # already a bill: no duplicate
+    ]
+    prints = {c.ref: keyed_hashes(_event_text(c.event), "event-fp") for c in found}
     seen = {
         bytes(r[0])
         for r in db.execute(
             text("select fingerprint from public.calendar_seen where fingerprint = any(:f)"),
-            {"f": list(prints.values())},
+            {"f": [h for hs in prints.values() for h in hs]},
         )
     }
-    fresh = [c for c in found if prints[c.ref] not in seen][:MAX_PER_RUN]
+    fresh = [c for c in found if not seen.intersection(prints[c.ref])][:MAX_PER_RUN]
     calls = _calls_this_month(db)
     for start in range(0, len(fresh), BATCH):
         batch = [replace(c, ref=i) for i, c in enumerate(fresh[start : start + BATCH])]
@@ -127,10 +145,20 @@ def _propose(db: Session, c: Candidate, bill_type: str) -> int:
         "amount_minor": c.amount_minor,
         "currency": c.currency,
         "due_on": c.event.next_on.isoformat(),
+        "anchor_on": c.event.start.isoformat(),  # the schedule's own day (a 31st stays a 31st)
         "repeat": c.event.repeat,
         "type": bill_type,
         "source": "calendar",
     }
+    handled = db.execute(
+        text(
+            "select 1 from public.proposals where source_lane = 'night_watch'"
+            " and dedupe_key = any(:k) limit 1"
+        ),
+        {"k": _all_keys(c.event)},
+    ).first()
+    if handled:
+        return 0
     inserted = db.execute(
         text(
             "insert into public.proposals (kind, payload, reason, source_lane, dedupe_key)"
