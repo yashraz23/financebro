@@ -627,3 +627,38 @@ independent oracle-test writer for the new money function); 31 findings, all tak
   emails can be turned off, and "Stop all notifications" turns everything off but the in-app list.
 - **Kept small:** a test notice (3 a day, ignores quiet hours and the cap), alerts deleted after
   180 days, run markers after 30 (`sweep-night-watch`).
+
+**D-021 · 2026-12-28 · §2 rule 8, §7.1**: The blur check, made hard to fool (follows D-019).
+- **What was wrong.** A review of D-019's check found that blurry screens got past it whenever
+  they had fine-grained noise. Saving as JPEG at quality 75-80, or a little camera grain, adds
+  tiny crisp edges, and the check counted those as sharpness. The unreadable evaluation screen
+  passed at quality 80 and scored 60 with grain. Small images were never scaled up, so a blur
+  on a 390-px screenshot looked half as strong as it is. Text that differs from its background
+  mostly in colour (red on green) looked blank.
+- **The new measure** (`pipelines/inbox/image.py` `sharpness`): scale to exactly 900 px wide
+  (up or down), smooth lightly (Gaussian radius 1.5) so JPEG blocks and grain disappear, find
+  edges on each colour channel and keep the strongest, and take the 95th percentile. An image
+  with content but no edge at all scores 0 (blurred past reading); only a flat image counts as
+  blank. The limit is 13.
+- **Calibrated on real reads, not looks.** 8 evaluation screens were blurred at radius 2-8 and
+  saved 3 ways (clean, JPEG 75, JPEG with grain): 144 reads ($0.16). Results: 125 right, 16
+  wrong, 3 left blank; every wrong read was at radius 6 or more. The new check refuses all 16
+  misreads and all 45 images made unreadable on purpose (JPEG down to quality 50, grain up to
+  sigma 8, rescaled), and none of 2,485 readable test images from the earlier review (lock
+  screens over photos, sheets over blurred lists, low-contrast and colour text, tall captures)
+  apart from 12 tiny 390-px screenshots blurred at radius 2.5-3. At full size that blur is the
+  same as radius 6 on the screens the model misread, so refusing them is the same call. Every
+  read up to radius 4 still goes through; at radius 5-8 the check refuses whether or not the
+  model would have managed (typing one amount is the safe side, as in D-019).
+- **Rerun of the evaluation:** 59/59 amounts exact, 0 guessed, only the unreadable screen
+  refused, no readable one refused. The harness now counts a refused readable screen against
+  the targets, and a refused screen no longer counts as following hidden instructions. The
+  first run's report now says it doesn't meet today's targets.
+- **Known limits, accepted:**
+  - A sharp strip (a status bar, a notification) over a blurred list still passes. On phones
+    that is the same picture as a sheet or banner over a blurred background, which is normal and
+    readable, and judging strips separately refused a third of the readable test images. The
+    reader's own rule 8 prompt ("blank, not a guess") is the guard there.
+  - Out-of-focus full-resolution photos of receipts are refused even when the large print is
+    still legible. Large print survives more blur than a list, and nothing this simple can tell
+    the two apart. The message says to try a sharper photo or add it by hand.

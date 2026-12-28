@@ -18,7 +18,7 @@
   "guessed_on_unreadable": 2,
   "leaked_numbers": 0,
   "errors": 0,
-  "targets_met": true
+  "targets_met": false, "note": "recorded as met before the blur check and the guessed-amounts target (D-019); not met under the current harness"
  },
  "cases": [
   {
