@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { RunwayView } from "@/components/runway/runway-view";
 import { WakingUp } from "@/components/waking-up";
-import { ApiError, apiGet, type Account, type Profile, type Runway } from "@/lib/api";
+import { ApiError, apiGet, type Account, type Alert, type Profile, type Runway } from "@/lib/api";
 import { getSignedIn } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Runway" };
@@ -73,5 +73,25 @@ async function RunwaySection() {
       </section>
     );
   }
-  return <RunwayView runway={runway} accounts={accounts} />;
+  // Unread notices from Night Watch (SPEC §7.3). A failure here never blocks the Runway.
+  const unread = await apiGet<Alert[]>("/alerts?unread=true&limit=3", session.accessToken).catch(() => []);
+  return (
+    <>
+      {unread.length > 0 && (
+        <section aria-labelledby="notices-strip" className="mx-4 mt-4 flex flex-col gap-1 rounded-md border-2 border-sign-yellow bg-card p-3 md:mx-8" data-testid="notices-strip">
+          <h2 id="notices-strip" className="font-bold">New notices</h2>
+          <ul className="text-sm">
+            {unread.map((a) => (
+              <li key={a.id}>
+                {a.status && a.status !== "clear" ? <strong className="uppercase">{a.status}: </strong> : null}
+                {a.title}
+              </li>
+            ))}
+          </ul>
+          <Link href="/more/notifications" className="self-start text-sm underline underline-offset-4">See all notices</Link>
+        </section>
+      )}
+      <RunwayView runway={runway} accounts={accounts} />
+    </>
+  );
 }

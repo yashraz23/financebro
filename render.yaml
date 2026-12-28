@@ -19,3 +19,22 @@ services:
         sync: false
       - key: OPENROUTER_API_KEY # screenshot reader (M3); a key with its own monthly spend limit
         sync: false
+      - key: OPENROUTER_API_KEY_STRICT # writer (M5); optional, templates without it
+        sync: false
+      # Night Watch (M5, docs/DEPLOY.md 2b): from `node scripts/env.mjs --hosted-keys`
+      - key: JOB_TOKEN
+        sync: false
+      - key: SECRETS_KEYS
+        sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false
+      - key: EMAIL_TRANSPORT # resend once its domain is verified (free tier blocks email ports)
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false

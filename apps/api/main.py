@@ -1,5 +1,7 @@
 """FastAPI entry point. Run `pnpm dev` at the repo root, or `uv run uvicorn main:app`."""
 
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -7,7 +9,7 @@ from fastapi.responses import JSONResponse
 
 from core.brand import brand
 from core.config import get_settings
-from routes import accounts, entries, health, inbox, me, runway, splits
+from routes import accounts, entries, health, inbox, jobs, me, notifications, runway, splits
 
 
 async def validation_error(_: Request, exc: Exception) -> JSONResponse:
@@ -19,6 +21,9 @@ async def validation_error(_: Request, exc: Exception) -> JSONResponse:
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    # These libraries log request URLs (a Google calendar's secret address, a push endpoint).
+    for name in ("httpx", "httpcore", "urllib3", "requests", "pywebpush"):
+        logging.getLogger(name).setLevel(logging.WARNING)
     app = FastAPI(title=f"{brand.name} API", description=brand.tagline)
     app.add_middleware(
         CORSMiddleware,
@@ -34,6 +39,8 @@ def create_app() -> FastAPI:
     app.include_router(entries.router)
     app.include_router(inbox.router)
     app.include_router(splits.router)
+    app.include_router(notifications.router)
+    app.include_router(jobs.router)
     return app
 
 

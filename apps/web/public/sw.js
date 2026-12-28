@@ -30,7 +30,13 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "POST") return;
 
   if (url.pathname === "/auth/signout") {
-    event.waitUntil(caches.delete(CACHE)); // never leave a shared image behind for the next person
+    // Never leave a shared image, or this device's notifications, behind for the next person.
+    event.waitUntil(
+      Promise.all([
+        caches.delete(CACHE),
+        self.registration.pushManager.getSubscription().then((s) => s && s.unsubscribe()).catch(() => undefined),
+      ]),
+    );
     return; // the sign-out itself goes to the server as usual
   }
   if (url.pathname !== "/share-target") return;
@@ -61,5 +67,34 @@ self.addEventListener("fetch", (event) => {
       }
       return Response.redirect("/inbox?share=retry", 303);
     })(),
+  );
+});
+
+// Night Watch notices (SPEC §7.3). Always show something, so the browser keeps the subscription.
+// A tap opens the notices page, never a link from the message.
+self.addEventListener("push", (event) => {
+  let title = "New notice";
+  let body = "Open to see it.";
+  let tag = "night-watch";
+  try {
+    const data = event.data ? event.data.json() : {};
+    if (typeof data.title === "string") title = data.title.slice(0, 80);
+    if (typeof data.body === "string") body = data.body.slice(0, 300);
+    if (typeof data.tag === "string") tag = data.tag.slice(0, 40);
+  } catch {
+    // keep the plain text
+  }
+  event.waitUntil(self.registration.showNotification(title, { body, tag, icon: "/icons/icon-192.png" }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL("/more/notifications", self.location.origin).href;
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((wins) => {
+      const open = wins.find((w) => w.url.startsWith(self.location.origin));
+      if (open) return open.navigate(target).then((w) => (w || open).focus());
+      return self.clients.openWindow(target);
+    }),
   );
 });

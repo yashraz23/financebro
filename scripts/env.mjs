@@ -2,7 +2,8 @@
 // Usage: node scripts/env.mjs [--force]   (dev.mjs calls it; existing files are kept unless --force)
 // Local values only. Hosted values are set in Vercel/Render, never written here.
 import { execSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -52,12 +53,60 @@ function writeEnv(file, values, force) {
   return true;
 }
 
+// Night Watch needs a few local-only secrets (DECISIONS D-020). They're generated once and
+// appended; existing lines (an OpenRouter key you added, say) are never rewritten.
+// Fresh Night Watch secrets: the job token, the encryption key ring and the push (VAPID) key pair.
+function nightWatchKeys(kid) {
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const jwk = publicKey.export({ format: "jwk" });
+  const point = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")]);
+  return {
+    JOB_TOKEN: randomBytes(32).toString("base64url"),
+    SECRETS_KEYS: `${kid}:${randomBytes(32).toString("base64url")}`,
+    VAPID_PUBLIC_KEY: point.toString("base64url"),
+    VAPID_PRIVATE_KEY: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64url"),
+  };
+}
+
+function nightWatchLocalValues() {
+  return {
+    ...nightWatchKeys("local"),
+    VAPID_SUBJECT: "mailto:notices@example.test",
+    EMAIL_TRANSPORT: "smtp",
+    EMAIL_FROM: "notices@example.test",
+  };
+}
+
+function appendMissing(file, values) {
+  if (!existsSync(file)) return [];
+  const present = new Set(
+    readFileSync(file, "utf8")
+      .split(/\r?\n/)
+      .map((l) => l.split("=")[0].trim())
+      .filter(Boolean),
+  );
+  const missing = Object.entries(values).filter(([k]) => !present.has(k));
+  if (missing.length) {
+    const lines = missing.map(([k, v]) => `${k}=${v}`).join("\n");
+    appendFileSync(file, `\n# Night Watch (local only)\n${lines}\n`);
+  }
+  return missing.map(([k]) => k);
+}
+
 export function writeLocalEnvFiles({ force = false } = {}) {
   const values = envValues(supabaseStatus());
   const written = [];
   if (writeEnv(path.join(ROOT, "apps", "web", ".env.local"), values.web, force)) written.push("apps/web/.env.local");
   if (writeEnv(path.join(ROOT, "apps", "api", ".env"), values.api, force)) written.push("apps/api/.env");
+  const added = appendMissing(path.join(ROOT, "apps", "api", ".env"), nightWatchLocalValues());
+  if (added.length) written.push(`apps/api/.env (+${added.join(", ")})`);
   return written;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url) && process.argv.includes("--hosted-keys")) {
+  // For pasting into Render (docs/DEPLOY.md 2b). Printed once, written nowhere.
+  for (const [k, v] of Object.entries(nightWatchKeys("k1"))) console.log(`${k}=${v}`);
+  process.exit(0);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

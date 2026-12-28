@@ -25,6 +25,7 @@ export default function MorePage() {
         <Link href="/add" className="rounded-md bg-card px-4 py-3 font-bold">Add spending or income</Link>
         <Link href="/bills" className="rounded-md bg-card px-4 py-3 font-bold">Bills</Link>
         <Link href="/inbox" className="rounded-md bg-card px-4 py-3 font-bold">Screenshot inbox</Link>
+        <Link href="/more/notifications" className="rounded-md bg-card px-4 py-3 font-bold">Notifications and reminders</Link>
         <span className="rounded-md bg-card px-4 py-3 opacity-70">Taxes (milestone 7)</span>
         <span className="rounded-md bg-card px-4 py-3 opacity-70">Risk checks (milestone 7)</span>
         <span className="rounded-md bg-card px-4 py-3 opacity-70">Goals and memory (milestone 6)</span>

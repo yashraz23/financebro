@@ -42,6 +42,8 @@ class User:
     expense_id: str
     settlement_id: str
     repeat_id: str
+    alert_id: str
+    subscription_id: str
 
 
 def _admin_headers() -> dict[str, str]:
@@ -171,6 +173,22 @@ def _make_user(label: str) -> User:
             ),
             {"g": group_id, "u": user_id, "f": guest_seat, "t": owner_seat},
         ).scalar_one()
+        # Night Watch rows: a notice and a saved push device.
+        alert_id = conn.execute(
+            text(
+                "insert into public.alerts (user_id, local_date, type, key, severity, title, body,"
+                " short_text) values (:u, current_date, 'test', 'test:iso', 'info', 'T', 'B', 'S')"
+                " returning id"
+            ),
+            {"u": user_id},
+        ).scalar_one()
+        subscription_id = conn.execute(
+            text(
+                "insert into public.push_subscriptions (user_id, endpoint_hash, endpoint_enc,"
+                " keys_enc) values (:u, :h, 'x', 'y') returning id"
+            ),
+            {"u": user_id, "h": uuid.uuid4().bytes * 2},
+        ).scalar_one()
     token = httpx.post(
         f"{s.supabase_url}/auth/v1/token?grant_type=password",
         headers={"apikey": s.supabase_secret_key},
@@ -192,6 +210,8 @@ def _make_user(label: str) -> User:
         str(expense_id),
         str(settlement_id),
         str(repeat_id),
+        str(alert_id),
+        str(subscription_id),
     )
 
 
@@ -244,6 +264,8 @@ OTHER_USERS_ID: dict[str, Callable[[User], str]] = {
     "expense_id": lambda u: u.expense_id,
     "settlement_id": lambda u: u.settlement_id,
     "repeat_id": lambda u: u.repeat_id,
+    "alert_id": lambda u: u.alert_id,
+    "subscription_id": lambda u: u.subscription_id,
 }
 
 _TODAY = date.today().isoformat()

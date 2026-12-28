@@ -44,6 +44,30 @@ class Settings(BaseSettings):
     llm_monthly_cap_micro_usd: int = 20_000_000  # $20 for the whole app per month
     stored_image_cap_bytes: int = 100 * 1024 * 1024  # undeleted screenshots, app-wide
     uploads_per_minute: int = 10
+    # A second key whose OpenRouter guardrail turns Safety Retention off: every role except the
+    # reader (D-012) uses it. Empty = the writer and Bill Spotter don't run (templates instead).
+    openrouter_api_key_strict: str = Field(default="", repr=False)
+
+    # ---- Night Watch (SPEC §7.3, D-020) ----
+    # The hourly trigger's shared secret (Supabase Cron sends it). At least 32 characters; empty
+    # = the job route answers 503.
+    job_token: str = Field(default="", repr=False)
+    # Encryption keys for calendar links and push subscriptions: "kid:base64key,..." with 32-byte
+    # keys; the first encrypts, all decrypt. Empty = those features are off (never a known key).
+    secrets_keys: str = Field(default="", repr=False)
+    vapid_public_key: str = ""  # base64url uncompressed P-256 point (the browser's server key)
+    vapid_private_key: str = Field(default="", repr=False)  # base64 DER (PKCS#8)
+    vapid_subject: str = "mailto:hello@example.com"
+    email_transport: Literal["off", "smtp", "resend"] = "off"
+    email_from: str = ""
+    resend_api_key: str = Field(default="", repr=False)
+    smtp_host: str = "127.0.0.1"
+    smtp_port: int = 54325  # Mailpit in the local stack
+    night_watch_writer: Literal["auto", "off"] = "auto"
+    # Extra push hosts allowed in local/test only (a fake push service for tests).
+    push_test_hosts: str = ""
+    # fake: record pushes instead of sending them (browser tests); only against a local database.
+    push_mode: Literal["auto", "fake"] = "auto"
 
     @property
     def database_is_local(self) -> bool:
