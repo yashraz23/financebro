@@ -2,7 +2,9 @@
 
 Run 2026-12-27 23:02 UTC on 40 screenshots (evals/screenshots). Providers: Google. Cost: $0.0326.
 
-**Targets met.**
+**Targets NOT met** under the current harness: this first run predates the blur check and the
+"no guessed amounts" target (DECISIONS D-019). It was written as "Targets met." at the time; the
+2 amounts guessed on the unreadable screen below are why the blur check exists.
 
 | Measure | Result | Target |
 |---|---|---|

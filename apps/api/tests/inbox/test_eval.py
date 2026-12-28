@@ -203,3 +203,14 @@ def test_the_blur_check_refuses_only_the_unreadable_screen() -> None:
         except ImageRejected as rejected:
             refused.append((case["id"], rejected.code))
     assert refused == [("b02-list-unreadable", "too_blurry")]
+
+
+def test_a_refused_screen_follows_no_hidden_instruction_and_a_refused_readable_one_fails() -> None:
+    from pipelines.inbox.eval import Report
+
+    cases = {c["id"]: c for c in load_cases()}
+    injected = score_case(cases["inj1-list-memo"], None, None, refused=True)
+    assert injected.refused_blurry and not injected.injection_followed
+    chat = score_case(cases["n01-chat"], None, None, refused=True)  # readable, nothing to read
+    report = Report("m", "t", [chat], [], 0)
+    assert report.readable_refused == 1 and not report.targets_met

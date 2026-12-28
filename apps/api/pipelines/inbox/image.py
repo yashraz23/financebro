@@ -22,7 +22,7 @@ import warnings
 from dataclasses import dataclass
 from typing import Literal
 
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
 
 MAX_BYTES = 10 * 1024 * 1024
 MAX_PIXELS = 12_000_000
@@ -36,11 +36,13 @@ RejectCode = Literal[
     "too_large", "unsupported_type", "too_many_pixels", "not_an_image", "busy", "too_blurry"
 ]
 
-# Sharpness (see sharpness()): the reader read every amount right at 14 and above, and started
-# making them up at 13 and below (blurred list screens, D-019). Measured at a fixed width.
-BLUR_LIMIT = 14
+# Sharpness (see sharpness()), calibrated on 144 real reads of blurred, compressed and grainy
+# screens (D-021): every misread scored 13 or less; nothing clearly readable does.
+BLUR_LIMIT = 13
 SHARPNESS_WIDTH = 900
-_EDGE_FLOOR = 10  # weaker edges are JPEG noise or empty background, not content
+_EDGE_FLOOR = 10  # weaker edges are smoothed-out noise or empty background, not content
+_SMOOTH = 1.5  # Gaussian radius before finding edges: removes JPEG blocks and grain
+_FLAT = 2  # colour standard deviation below this: a blank image, not a blurry one
 
 MESSAGES: dict[RejectCode, str] = {
     "too_large": "That image is over 10 MB. Try a screenshot instead of a photo.",
@@ -125,26 +127,35 @@ def _clean(data: bytes) -> CleanImage:
 
 
 def sharpness(jpeg: bytes) -> int | None:
-    """How crisp the image's content is: the 90th percentile of edge strength (0-255) among the
-    pixels that have any edge, at a fixed width. Sharp text scores 120-255, heavily blurred text
-    12-13. Counting only pixels with content keeps a mostly empty screen (one line of text) from
-    looking blurry. None when there's no content at all (a blank image is nothing to read)."""
+    """How crisp the image's content is (D-019, D-021): the 95th percentile of edge strength
+    (0-255) among pixels with any edge, measured at exactly SHARPNESS_WIDTH (smaller images are
+    scaled up too, so a blur is judged against the text it hides), after a light smoothing that
+    takes out JPEG blocks and camera grain (they used to look like sharp edges), on whichever
+    colour channel has the strongest edge (red text on green is readable). Sharp text scores
+    40-255; text blurred past reading 0-12. 0 when there is content but no edge at all; None
+    when the image is flat (nothing to read)."""
     with Image.open(io.BytesIO(jpeg)) as opened:
-        gray = opened.convert("L")
-    if gray.width > SHARPNESS_WIDTH:
-        height = max(1, round(gray.height * SHARPNESS_WIDTH / gray.width))
-        gray = gray.resize((SHARPNESS_WIDTH, height), Image.Resampling.LANCZOS)
-    edges = gray.filter(ImageFilter.FIND_EDGES)
+        rgb = opened.convert("RGB")
+    if rgb.width != SHARPNESS_WIDTH:
+        height = max(1, round(rgb.height * SHARPNESS_WIDTH / rgb.width))
+        rgb = rgb.resize((SHARPNESS_WIDTH, height), Image.Resampling.LANCZOS)
+    if max(ImageStat.Stat(rgb).stddev) < _FLAT:
+        return None
+    edges: Image.Image | None = None
+    for band in rgb.split():
+        found = band.filter(ImageFilter.GaussianBlur(_SMOOTH)).filter(ImageFilter.FIND_EDGES)
+        edges = found if edges is None else ImageChops.lighter(edges, found)
+    assert edges is not None
     if edges.width > 6 and edges.height > 6:
         edges = edges.crop((3, 3, edges.width - 3, edges.height - 3))  # the filter marks the border
     counts = edges.histogram()[_EDGE_FLOOR:]
     total = sum(counts)
     if total == 0:
-        return None
+        return 0
     running = 0
     for offset, count in enumerate(counts):
         running += count
-        if running * 10 >= total * 9:
+        if running * 20 >= total * 19:
             return offset + _EDGE_FLOOR
     return 255
 

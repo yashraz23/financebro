@@ -3,9 +3,10 @@
 import io
 import struct
 import zlib
+from pathlib import Path
 
 import pytest
-from PIL import Image, PngImagePlugin
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, PngImagePlugin
 
 from pipelines.inbox.image import MAX_BYTES, MAX_PIXELS, ImageRejected, clean_image
 
@@ -188,12 +189,12 @@ def test_sharp_text_is_read_and_heavily_blurred_text_is_refused() -> None:
     from pipelines.inbox.image import BLUR_LIMIT, sharpness
 
     sharp = clean_image(_text_png())
-    assert (sharpness(sharp.jpeg) or 0) > 100
+    assert (sharpness(sharp.jpeg) or 0) > 60
     with pytest.raises(ImageRejected) as refused:
         clean_image(_text_png(blur=12))
     assert refused.value.code == "too_blurry"
     assert "too blurry" in str(refused.value)
-    assert BLUR_LIMIT == 14
+    assert BLUR_LIMIT == 13
 
 
 def test_a_mostly_empty_but_sharp_screen_is_not_called_blurry() -> None:
@@ -206,3 +207,68 @@ def test_an_image_with_nothing_on_it_is_left_to_the_reader() -> None:
 
     blank = clean_image(_png(size=(1170, 2532)))
     assert sharpness(blank.jpeg) is None  # no content: the reader says it isn't financial
+
+
+# ---- D-021: compression, grain and size can't make an unreadable screen look sharp ----------
+
+EVAL_IMAGES = Path(__file__).resolve().parents[4] / "evals" / "screenshots" / "images"
+
+
+def _eval(name: str) -> Image.Image:
+    with Image.open(EVAL_IMAGES / f"{name}.png") as opened:
+        return opened.convert("RGB")
+
+
+def _as(image: Image.Image, fmt: str = "PNG", quality: int = 92) -> bytes:
+    out = io.BytesIO()
+    image.save(out, format=fmt, quality=quality) if fmt == "JPEG" else image.save(out, format=fmt)
+    return out.getvalue()
+
+
+def _grain(image: Image.Image, sigma: float) -> Image.Image:
+    return Image.merge(
+        "RGB",
+        [
+            ImageChops.add(b, Image.effect_noise(image.size, sigma), 1.0, -128)
+            for b in image.split()
+        ],
+    )
+
+
+@pytest.mark.parametrize("quality", [85, 75, 60, 50])
+def test_jpeg_compression_doesn_t_sneak_a_blurry_screen_past(quality: int) -> None:
+    with pytest.raises(ImageRejected):
+        clean_image(_as(_eval("b02-list-unreadable"), "JPEG", quality))
+
+
+@pytest.mark.parametrize("sigma", [3, 5, 8])
+def test_camera_grain_doesn_t_sneak_a_blurry_screen_past(sigma: int) -> None:
+    with pytest.raises(ImageRejected):
+        clean_image(_as(_grain(_eval("b02-list-unreadable"), sigma), "JPEG", 85))
+    blurred_list = _eval("m01-list").filter(ImageFilter.GaussianBlur(8))
+    with pytest.raises(ImageRejected):
+        clean_image(_as(_grain(blurred_list, sigma), "JPEG", 80))
+
+
+def test_a_small_blurry_screenshot_is_judged_at_full_size() -> None:
+    small = _eval("m01-list").resize((390, 844)).filter(ImageFilter.GaussianBlur(4))
+    with pytest.raises(ImageRejected):
+        clean_image(_as(small))
+    clean_image(_as(_eval("m01-list").resize((390, 844))))  # sharp at 1x: fine
+
+
+def test_sharp_screens_pass_even_with_compression_and_grain() -> None:
+    for name in ("m01-list", "p05-detail-dark", "b01-detail-soft-blur"):
+        clean_image(_as(_eval(name), "JPEG", 60))
+        clean_image(_as(_grain(_eval(name), 6), "JPEG", 75))
+
+
+def test_text_that_differs_only_in_colour_counts_as_sharp() -> None:
+    image = Image.new("RGB", (1170, 2532), (0, 160, 0))
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default(size=44)
+    for i in range(12):  # red on green of about the same brightness
+        draw.text((60, 200 + i * 90), f"Corner Cafe   -$23.4{i}", fill=(255, 64, 0), font=font)
+    from pipelines.inbox.image import sharpness
+
+    assert (sharpness(clean_image(_as(image)).jpeg) or 0) >= 40
