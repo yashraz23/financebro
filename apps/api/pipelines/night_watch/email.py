@@ -1,10 +1,11 @@
 """Reminder emails (SPEC §4 "optional email", §7.3, §11; DECISIONS D-020).
 
 One digest per run with that run's new notices, to the address the user signed up with (read by
-the job through notification_email(); no route accepts a recipient). The subject and the first
-line say only how many notices there are (inbox previews and lock screens); the details below
-may show amounts, as they go to the user's own inbox. Sent at most once: only a send that
-certainly didn't reach the provider is tried again, and Resend gets an idempotency key.
+the job through notification_email(); no route accepts a recipient). The subject says only how
+many notices there are, and so does the HTML preview text (a hidden preheader, padded so mail
+apps that show a preview stop there); the details below may show amounts, as they go to the
+user's own inbox. Sent at most once: only a send the provider certainly didn't accept (no
+connection, 429 or 5xx) is tried again, and Resend gets an idempotency key.
 Render's free tier blocks SMTP ports, so hosted sending is an HTTPS API (Resend); locally it's
 SMTP to Mailpit. Off unless configured.
 """
@@ -23,6 +24,8 @@ from core.brand import brand
 from core.config import get_settings
 
 RESEND_URL = "https://api.resend.com/emails"
+# Invisible filler after the preview text, so mail apps don't pull the notices into the preview.
+_PREVIEW_PAD = "&zwnj;&nbsp;" * 120
 
 Sent = Literal["ok", "retry", "failed"]  # retry: certainly not accepted, safe to send again
 
@@ -45,7 +48,7 @@ class Email:
 def compose(to: str, notices: Sequence[Notice], idempotency_key: str = "") -> Email:
     count = len(notices)
     subject = f"{count} new notice{'s' if count != 1 else ''} from {brand.name}"
-    # Previews show the first line, so it carries no names or amounts either.
+    # The preview line too: no names or amounts (the subject never has them).
     opening = f"You have {count} new notice{'s' if count != 1 else ''}. The details are below."
     settings_url = f"{get_settings().web_origin.rstrip('/')}/more/notifications"
     footer = (
@@ -63,6 +66,8 @@ def compose(to: str, notices: Sequence[Notice], idempotency_key: str = "") -> Em
         for n in notices
     )
     body = (
+        '<span style="display:none;max-height:0;overflow:hidden;opacity:0">'
+        f"{html.escape(opening)}{_PREVIEW_PAD}</span>"
         f'<div style="font-family:sans-serif;max-width:560px">'
         f'<p style="margin:0 0 8px">{html.escape(opening)}</p>{items}'
         f'<p style="color:#555;font-size:13px;margin-top:24px">{html.escape(footer)}</p></div>'

@@ -602,8 +602,10 @@ independent oracle-test writer for the new money function); 31 findings, all tak
   payday" names the day ("on Thu, Jan 7, the day before Paycheck arrives"). Lows round down and
   amounts to keep round up, so the advice is never short.
 - **Writer.** The `writer` model only rearranges placeholders like `{bill}` and `{amount}`. Any
-  digit or numeral in any script, number word, currency sign, code or name, link, repeated
-  figure, or `{keep}` placed after `{buffer}` means the template is used instead (rule 1). The
+  digit or numeral in any script, common number word, currency sign or name, common currency
+  code, link (after folding look-alike characters), figure in the title, repeated figure, or
+  figure out of its role (`{low_amount}` without its day, `{amount}` before `{bill}`, `{keep}`
+  after `{buffer}`) means the template is used instead (rule 1). The
   template's caveats ("rough guess", "balance from ...") are added after its words unchanged. It needs `OPENROUTER_API_KEY_STRICT`, a key with Safety Retention off, and skips
   Google Vertex. Without that key every notice uses the template.
 - **Push.** "Max 2 a day" counts sends: one send goes to all of the person's devices, and the cap
@@ -618,11 +620,13 @@ independent oracle-test writer for the new money function); 31 findings, all tak
   At most 5 devices each, listed on the page with a Remove button. Devices are stored encrypted
   (AES-GCM with `SECRETS_KEYS`; the endpoint is looked up by keyed hash). A device saved by a
   second account on the same browser moves to that account (also across a key rotation:
-  lookups try every key), and signing out forgets the device.
+  lookups try every key, and also when that account is at its 5-device cap: it leaves the other
+  account either way), and signing out forgets the device. One person's saves run one at a time.
 - **Email** goes through Resend over HTTPS when hosted (Render's free tier blocks email ports),
-  and through the local Mailpit (:54325) on a laptop. The subject and first line only give the
-  count. It's sent at most once like a push: only a send that never reached the provider is
-  retried, and Resend gets an idempotency key.
+  and through the local Mailpit (:54325) on a laptop. The subject and the HTML preview text
+  only give the count (the plain-text body opens with the count, then the details). It's sent
+  at most once like a push: only a send the provider certainly didn't accept (no connection,
+  429 or 5xx) is retried, and Resend gets an idempotency key.
   One-click unsubscribe headers were cut: the footer links to the notification settings, where
   emails can be turned off, and "Stop all notifications" turns everything off but the in-app list.
 - **Kept small:** a test notice (3 a day, ignores quiet hours and the cap), alerts deleted after

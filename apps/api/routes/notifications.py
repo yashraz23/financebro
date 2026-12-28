@@ -9,6 +9,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
@@ -158,15 +159,19 @@ class Device(BaseModel):
     endpoint: str = Field(min_length=1, max_length=2048)
 
 
-@router.post("/push/subscriptions", status_code=status.HTTP_201_CREATED)
+@router.post("/push/subscriptions", status_code=status.HTTP_201_CREATED, response_model=None)
 def save_device(
     body: NewDevice, claims: Annotated[Claims, Depends(current_user)], db: UserDb
-) -> dict[str, Any]:
+) -> dict[str, Any] | JSONResponse:
     try:
         sub_id = notices.save_device(
             db, str(claims.user_id), body.endpoint, body.keys.p256dh, body.keys.auth,
             body.device_label,
         )  # fmt: skip
+    except notices.DeviceCapReached as error:
+        # Returned, not raised: the session commits, so the browser still leaves any other
+        # account that had it (claim_push_subscription).
+        return JSONResponse(status_code=error.status, content={"detail": error.message})
     except notices.NoticeError as error:
         raise _refuse(error) from None
     return {"id": sub_id}

@@ -65,7 +65,8 @@ def endpoint_ok(url: str) -> bool:
     except ValueError:
         return False
     host = (parts.hostname or "").lower()
-    if parts.username or parts.password or "@" in parts.netloc or "%" in parts.netloc or not host:
+    bad_netloc = "@" in parts.netloc or "%" in parts.netloc or parts.netloc.endswith(":")
+    if parts.username or parts.password or bad_netloc or not host:
         return False
     if (sent_to or "").lower() != host:
         return False
@@ -159,8 +160,8 @@ class WebPusher:
         except requests.ConnectionError as exc:
             reason = getattr(exc.args[0], "reason", None) if exc.args else None
             return "retry" if isinstance(reason, NewConnectionError) else "failed"
-        except (requests.RequestException, ValueError, TypeError):
-            return "failed"  # e.g. a read timeout: it may have been delivered
+        except Exception:
+            return "failed"  # e.g. a read timeout: it may have been delivered; never retried
         return "ok"
 
 

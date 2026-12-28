@@ -155,3 +155,18 @@ def test_resend_is_tried_again_only_when_it_surely_didn_t_take_it(
     email = mail.compose("me@example.test", [mail.Notice("t", "b")], "nw-abc")
     assert sender.send(email) == result
     assert seen[0].headers["Idempotency-Key"] == "nw-abc"
+
+
+def test_an_empty_port_is_refused_and_nothing_escapes_the_send(
+    pusher: WebPusher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert not endpoint_ok("https://fcm.googleapis.com:/x")
+    monkeypatch.setattr(push, "webpush", _raising(RuntimeError("anything")))
+    assert pusher.send(SUB, {"title": "t", "body": "b"}, "nw") == "failed"
+
+
+def test_email_preview_text_carries_only_the_count(settings: pytest.MonkeyPatch) -> None:
+    sent = mail.compose("me@example.test", [mail.Notice("Rent leaves soon", "Rent ($900) ...")])
+    preheader = sent.html.split("</span>", 1)[0]
+    assert "You have 1 new notice." in preheader
+    assert "Rent" not in preheader and "$" not in preheader

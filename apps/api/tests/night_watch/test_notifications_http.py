@@ -222,3 +222,50 @@ def test_a_shared_device_still_moves_after_a_key_rotation(
     assert client.get("/notifications/settings", headers=a_auth).json()["devices"] == []
     gone = client.post("/push/subscriptions/forget", headers=b_auth, json={"endpoint": endpoint})
     assert gone.json() == {"removed": 1}
+
+
+def test_a_browser_leaves_the_other_account_even_when_this_one_is_full(
+    client: TestClient, people: list[tuple[str, dict[str, str]]]
+) -> None:
+    (_, a_auth), (_, b_auth) = people
+    shared = f"https://fcm.googleapis.com/fcm/send/{uuid.uuid4().hex}"
+    assert (
+        client.post("/push/subscriptions", headers=b_auth, json=_device(shared)).status_code == 201
+    )
+    for _ in range(5):
+        client.post(
+            "/push/subscriptions",
+            headers=a_auth,
+            json=_device(f"https://fcm.googleapis.com/fcm/send/{uuid.uuid4().hex}"),
+        )
+    full = client.post("/push/subscriptions", headers=a_auth, json=_device(shared))
+    assert full.status_code == 409
+    assert client.get("/notifications/settings", headers=b_auth).json()["devices"] == []
+
+
+def test_parallel_saves_can_t_pass_the_cap(
+    client: TestClient, people: list[tuple[str, dict[str, str]]]
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    _, auth = people[0]
+    for _ in range(4):
+        client.post(
+            "/push/subscriptions",
+            headers=auth,
+            json=_device(f"https://fcm.googleapis.com/fcm/send/{uuid.uuid4().hex}"),
+        )
+
+    def save(_: int) -> int:
+        with TestClient(app) as c:
+            code: int = c.post(
+                "/push/subscriptions",
+                headers=auth,
+                json=_device(f"https://fcm.googleapis.com/fcm/send/{uuid.uuid4().hex}"),
+            ).status_code
+            return code
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        codes = sorted(pool.map(save, range(4)))
+    assert codes == [201, 409, 409, 409]
+    assert len(client.get("/notifications/settings", headers=auth).json()["devices"]) == 5

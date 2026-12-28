@@ -27,6 +27,15 @@ class NoticeError(Exception):
         self.message = message
 
 
+class DeviceCapReached(NoticeError):
+    """5 devices already. The route returns (not raises) this, so the hand-over commits."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            409, f"Notifications are on for {MAX_DEVICES} devices already. Remove one first."
+        )
+
+
 def endpoint_hashes(endpoint: str) -> list[bytes]:
     """This endpoint hashed under every key, the current one first (survives key rotation)."""
     return keyed_hashes(endpoint, "push-endpoint")
@@ -47,7 +56,7 @@ def save_device(
                 "k": encrypt(f"{p256dh} {auth}", f"push_subscriptions.keys_enc.{user_id}"),
                 "l": label,
             },
-        ).scalar_one()
+        ).scalar_one_or_none()
     except CryptoUnavailable:
         raise NoticeError(503, "Notifications aren't set up on this server yet.") from None
     except DBAPIError as exc:
@@ -57,6 +66,8 @@ def save_device(
                 f"Notifications are on for {MAX_DEVICES} devices already. Remove one first.",
             ) from None
         raise
+    if row is None:  # at the cap; the browser has still left any other account
+        raise DeviceCapReached
     db.execute(text("update public.profiles set notify_push = true"))
     return str(row)
 

@@ -32,7 +32,8 @@ _NUMBER_WORDS = re.compile(
     r"|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|twelfth|twentieth"
     r"|dollars?|bucks?|cents?|euros?|pounds?|pence|yen|yuan|rupees?|pesos?|francs?"
     r"|rub(?:le|el)s?|roubles?|dinars?|dirhams?|rand|kron(?:a|e|or|er)|liras?|shekels?|baht"
-    r"|ringgits?|nairas?|reais)\b",
+    r"|ringgits?|nairas?|reais|quid|bitcoins?|lakhs?|crores?|thrice|trillions?|tens|twenties"
+    r"|zeroe?s|\w+(?:teenth|ieth))\b",
     re.IGNORECASE,
 )
 _FORBIDDEN = re.compile(
@@ -41,6 +42,11 @@ _FORBIDDEN = re.compile(
     re.IGNORECASE,
 )
 _CURRENCY_CODE = re.compile(r"\b[A-Z]{3}\b")  # case-sensitive: "USD", not "the"
+_COMMON_CODES = re.compile(
+    r"\b(usd|eur|gbp|inr|jpy|cny|cad|aud|chf|mxn|brl|rub|krw|sgd|hkd|nzd|zar|sek|nok|dkk)\b",
+    re.IGNORECASE,
+)
+TITLE_PLACEHOLDERS = {"bill", "when"}  # no figure in a title: they can't be checked in place
 
 
 def _has_number_or_money(text: str) -> bool:
@@ -98,11 +104,12 @@ def check(title: str, body: str, variant: str, slots: Mapping[str, str | None]) 
     for part, limit in ((title, TITLE_MAX), (body, BODY_MAX)):
         if not part.strip() or len(part) > limit or "\n" in part.strip():
             return False
-        bare = _PLACEHOLDER.sub(" ", part)
+        bare = unicodedata.normalize("NFKC", _PLACEHOLDER.sub(" ", part))  # look-alikes too
         if (
             _FORBIDDEN.search(bare)
             or _NUMBER_WORDS.search(bare)
             or _CURRENCY_CODE.search(bare)
+            or _COMMON_CODES.search(bare)
             or _has_number_or_money(bare)
             or "{" in bare
             or "}" in bare
@@ -110,8 +117,18 @@ def check(title: str, body: str, variant: str, slots: Mapping[str, str | None]) 
             return False
         if any(name not in available for name in _PLACEHOLDER.findall(part)):
             return False
+    if any(name not in TITLE_PLACEHOLDERS for name in _PLACEHOLDER.findall(title)):
+        return False
     used = _PLACEHOLDER.findall(body)
     if not all(used.count(name) == 1 for name in REQUIRED.get(variant, ())):
+        return False
+    if any(used.count(name) > 1 for name in ("keep", "buffer", "amount", "low_amount")):
+        return False
+    # Each figure stays in its role: the low point with its day, the bill's amount after the
+    # bill, the amount to add before the buffer it protects.
+    if "low_amount" in used and "{low_amount} {low_when}" not in body:
+        return False
+    if "amount" in used and ("bill" not in used or used.index("bill") > used.index("amount")):
         return False
     # "{keep} ... {buffer}": the amount to add comes before the buffer it protects, so the two
     # figures can't swap places ("set aside $100 to protect your $80").

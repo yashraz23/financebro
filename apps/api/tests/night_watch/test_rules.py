@@ -270,3 +270,34 @@ def test_a_reworded_notice_keeps_the_caveats_word_for_word() -> None:
     phrased = job.merge_phrased(alert, Phrased("Money gets tight", "Reworded."))
     assert phrased.title == "Money gets tight"
     assert phrased.body == "Reworded. This is a rough guess until there's more history."
+
+
+def test_the_writer_keeps_each_figure_in_its_role() -> None:
+    from pipelines.night_watch.writer import check
+
+    slots = {"bill": "Rent", "amount": "$900", "when": "in 9 days", "low_amount": "$20",
+             "low_when": "on Thu, Jan 7", "keep": "$80", "buffer": "$100"}  # fmt: skip
+    ok = "You'd be down to about {low_amount} {low_when}. Adding {keep} keeps your {buffer} buffer."
+    assert check("Money gets tight soon", ok, "tight", slots)
+    assert check("{bill} is coming {when}", ok, "tight", slots)
+    for title, body in (
+        ("Add {keep} soon", ok),  # a figure in the title
+        ("Heads up", ok.replace("{low_amount} {low_when}", "{low_when}, about {low_amount}")),
+        ("Heads up", "{amount} for {bill}. " + ok),  # the bill's amount before the bill
+        ("Heads up", ok + " Or about 20 usd."),
+        ("Heads up", ok + " In eur."),
+        ("Heads up", ok + " See example" + chr(0xFF0E) + "com."),  # a fullwidth dot is still a link
+        ("Heads up", ok + " Thrice over."),
+    ):
+        assert not check(title, body, "tight", slots), (title, body)
+
+
+def test_trouble_and_cautious_notices_name_the_bill_s_own_day() -> None:
+    trouble = golden(pay_day=12, rent_day=0)
+    alerts = decide(TODAY, trouble, [rent(0)], AlertState()).alerts
+    low = next(a for a in alerts if a.type == "low_balance")
+    if trouble["first_below"]["zero"]["date"] != TODAY.isoformat():
+        assert "Rent ($900) leaves today" in low.body and "when Rent" not in low.body
+    cautious = {**_cautious(), **{"departures": golden(rent_day=0)["departures"]}}
+    body = decide(TODAY, cautious, [rent(0)], AlertState()).alerts[0].body
+    assert "when Rent leaves" not in body and "Rent ($900) leaves today" in body
