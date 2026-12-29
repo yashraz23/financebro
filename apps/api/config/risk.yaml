@@ -1,0 +1,9 @@
+# Risk checks (SPEC §7.7; DECISIONS D-024). Starting points, not financial standards: the app
+# calls each one its "rule of thumb". Change a number here and every check and message follows.
+emergency_cushion_months: 1      # savings / average monthly spending and bills
+housing_share: 0.40              # rent or mortgage / average monthly income (last 3 months)
+card_growth_months: 3            # a card's balance went up this many months in a row
+double_charge_hours: 24          # same merchant and amount within this many hours
+unusual_spend_ratio: 2.0         # a category's last 7 days vs its 8-week weekly average
+unusual_spend_min_minor: 5000    # and at least this much more (in the person's currency)
+lookback_days: 90

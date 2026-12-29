@@ -34,7 +34,7 @@ export function SuggestedBills({ suggestions, home }: { suggestions: BillSuggest
           const amount = s.amount_minor !== null && (s.currency ?? home) ? formatMinor(s.amount_minor, (s.currency ?? home)!) : null;
           const what = s.source === "repeat"
             ? `You've paid ${s.name}${amount ? ` ${amount}` : ""} ${REPEAT[s.repeat]} (${s.times_seen ?? 3} times so far).`
-            : `From your calendar: ${s.name}${amount ? `, ${amount}` : ", amount not given"}, ${REPEAT[s.repeat]}, next on ${s.due_on}.`;
+            : `${s.source === "coach" ? "The Coach suggested" : "From your calendar"}: ${s.name}${amount ? `, ${amount}` : ", amount not given"}, ${REPEAT[s.repeat]}, next on ${s.due_on}.`;
           return (
             <li key={s.id} className="flex flex-col gap-2 rounded-md bg-card px-4 py-3">
               <p className="text-sm">{what}</p>

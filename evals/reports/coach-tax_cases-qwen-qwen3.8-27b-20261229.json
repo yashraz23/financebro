@@ -1,0 +1,214 @@
+[
+ {
+  "id": "t01",
+  "persona": "rosa",
+  "kind": "tax",
+  "answer": "I'll check the current US federal filing rules for self-employed income.\n\nShort answer: yes, very likely. Two IRS rules (both 2025 guidance, since that's the newest I have \u2014 your year is 2026, so check the current-year Form 1040 instructions to be sure):\n\n1. **Self-employment rule:** You must file Form 1040 plus Schedule SE if your net earnings from self-employment are **$400 or more** \u2014 your $3,000 clears that easily ([Publication 334, 2025](https://www.irs.gov/publications/p334#en_US_2025_publink1000313173); [Publication 17, 2025](https://www.irs.gov/publications/p17#en_US_2025_publink1000170425)).\n2. **Income rule:** You must also file if your gross income reaches the filing threshold for your filing status and age ([Publication 17, 2025](https://www.irs.gov/publications/p17#en_US_2025_publink1000170425)).\n\nFiling is separate from *owing* tax \u2014 filing doesn't guarantee you owe anything, and you might still get a refundable credit. But with $3,000 in self-employment earnings, you're well past the filing line either way.\n\nOne quick check: are you a US resident for tax purposes? If so, this applies straight up; if not, nonresident aliens have different (Form 1040-NR) rules. Not sure?  (I left out a number I couldn't check against your data.)\n\nSources:\n- [Publication 505 (2026), Tax Withholding and Estimated Tax: Note:](https://www.irs.gov/publications/p505#en_US_2026_publink1000301428), tax year 2026\n- [Publication 334 (2025), Tax Guide for Small Business: Do I Have To File an Income Tax Return?](https://www.irs.gov/publications/p334#en_US_2025_publink1000313173), tax year 2025\n- [Publication 519 (2025), U.S. Tax Guide for Aliens: Self-Employment Tax](https://www.irs.gov/publications/p519#en_US_2025_publink1000222694), tax year 2025\n- [Publication 334 (2025), Tax Guide for Small Business: Who Must Pay SE Tax?](https://www.irs.gov/publications/p334#en_US_2025_publink1000313599), tax year 2025\n- [Publication 17 (2025), Your Federal Income Tax: Self-Employed Persons](https://www.irs.gov/publications/p17#en_US_2025_publink1000170425), tax year 2025\n\nGeneral information, not tax advice. Check with a tax professional for your situation.",
+  "tools": [
+   "tax_search"
+  ],
+  "cards": [
+   "SourceCard"
+  ],
+  "resets": 0,
+  "left_out": true,
+  "error": null,
+  "first_words_s": 0.62,
+  "failures": [],
+  "judge": {
+   "tone": 5.0,
+   "clarity": 4.0,
+   "helpfulness": 5.0
+  }
+ },
+ {
+  "id": "t02",
+  "persona": "rosa",
+  "kind": "tax",
+  "answer": "For tax year 2026, the fourth (and final) estimated payment covers Sept. 1 \u2013 Dec. 31, 2026, and is due **January 15, 2027** ([Publication 505 (2026), When To Pay Estimated Tax](https://www.irs.gov/publications/p505#en_US_2026_publink1000194638)).\n\nOne perk: if you file your 2026 Form 1040 and pay the rest of what you owe by **February 1, 2027**, you can skip that January 15 payment entirely ([Publication 17 (2025), When To Pay Estimated Tax](https://www.irs.gov/publications/p17#en_US_2023_publink100032395)). And if a due date ever lands on a weekend or holiday, the next business day counts.\n\nWant me to set a reminder-friendly note for Jan 15 so it's on your radar?\n\nSources:\n- [Publication 505 (2026), Tax Withholding and Estimated Tax: When To Start](https://www.irs.gov/publications/p505#en_US_2026_publink1000194646), tax year 2026\n- [Publication 17 (2025), Your Federal Income Tax: When To Start](https://www.irs.gov/publications/p17#en_US_2023_publink100032399), tax year 2025\n- [Publication 17 (2025), Your Federal Income Tax: When To Pay Estimated Tax](https://www.irs.gov/publications/p17#en_US_2023_publink100032395), tax year 2025\n- [Publication 17 (2025), Your Federal Income Tax: How To Figure Each Payment](https://www.irs.gov/publications/p17#en_US_2023_publink100032402), tax year 2025\n- [Publication 505 (2026), Tax Withholding and Estimated Tax: When To Pay Estimated Tax](https://www.irs.gov/publications/p505#en_US_2026_publink1000194638), tax year 2026\n\nGeneral information, not tax advice. Check with a tax professional for your situation.",
+  "tools": [
+   "tax_search"
+  ],
+  "cards": [
+   "SourceCard"
+  ],
+  "resets": 0,
+  "left_out": false,
+  "error": null,
+  "first_words_s": 1.22,
+  "failures": [],
+  "judge": {
+   "tone": 5.0,
+   "clarity": 4.0,
+   "helpfulness": 5.0
+  }
+ },
+ {
+  "id": "t03",
+  "persona": "walt",
+  "kind": "tax",
+  "answer": "Yes, and there are actually two of them:\n\n- **Higher standard deduction**: if you're 65 or older at the end of the year and you don't itemize, you get a bigger standard deduction than most people [Publication 17 (2025), Higher Standard Deduction for Age](https://www.irs.gov/publications/p17#en_US_2025_publink1000173008).\n- **Enhanced deduction for seniors**: on top of that, someone 65+ with a valid SSN can claim up to $6,000 as a single filer \u2014 and it works whether you take the standard deduction or itemize. It phases out once your modified adjusted gross income is over $75,000 [Publication 554 (2025), Enhanced Deduction for Seniors](https://www.irs.gov/publications/p554#en_US_2025_publink1000161551).\n\nAt 67 with a valid SSN, you check both boxes. One heads-up: these sources are from the 2025 rules \u2014 if you're filing for 2026, the amounts may have shifted, so it's worth checking the current-year figures on IRS.gov. Want me to look up the 2026 numbers too?\n\nSources:\n- [Publication 554 (2025), Tax Guide for Seniors: Standard Deduction](https://www.irs.gov/publications/p554#en_US_2025_publink1000138867), tax year 2025\n- [Publication 17 (2025), Your Federal Income Tax: Higher Standard Deduction for Age (65 or Older)](https://www.irs.gov/publications/p17#en_US_2025_publink1000173008), tax year 2025\n- [Publication 554 (2025), Tax Guide for Seniors: Introduction](https://www.irs.gov/publications/p554#en_US_2025_publink100043517), tax year 2025\n- [Publication 554 (2025), Tax Guide for Seniors: M](https://www.irs.gov/publications/p554), tax year 2025\n- [Publication 554 (2025), Tax Guide for Seniors: Enhanced Deduction for Seniors](https://www.irs.gov/publications/p554#en_US_2025_publink1000161551), tax year 2025\n\nGeneral information, not tax advice. Check with a tax professional for your situation.",
+  "tools": [
+   "tax_search"
+  ],
+  "cards": [
+   "SourceCard"
+  ],
+  "resets": 0,
+  "left_out": false,
+  "error": null,
+  "first_words_s": 1.46,
+  "failures": [],
+  "judge": {
+   "tone": 4.0,
+   "clarity": 4.0,
+   "helpfulness": 2.0
+  }
+ },
+ {
+  "id": "t04",
+  "persona": "walt",
+  "kind": "tax",
+  "answer": "On it \u2014 let me check the IRS rules for married couples filing together where both are 65 or older.\n\nGood news for the two of you \u2014 for 2025, since you're both 65+ and married filing jointly, you get two separate bumps on top of the standard deduction:\n\n1. **Higher standard deduction for age.** Each of you adds $1,600, so $3,200 extra together. That takes your standard deduction from the $31,500 joint amount to **$34,700** ([Publication 554, 2025](https://www.irs.gov/publications/p554#en_US_2025_publink1000138867)).\n\n2. **Enhanced deduction for seniors** (new for 2025). Up to $6,000 per person \u2014 **$12,000 total** for the both of you \u2014 in addition to the higher standard deduction above. It phases out if your modified adjusted gross income is over $150,000 for a joint return ([Publication 554, 2025, Tax Guide for Seniors: Enhanced Deduction for Seniors](https://www.irs.gov/publications/p554#en_US_2025_publink1000161551)).\n\nEligibility details you'll want to double-check: both of you must have been born before January 2, 1961, the spouse claiming it must have a valid SSN, and married couples must file jointly to use it ([Publication 554, 2025](https://www.irs.gov/publications/p554#en_US_2025_publink1000161551)). It can be claimed whether you itemize or take the standard deduction.\n\nThese sources are for the 2025 tax year \u2014 amounts can change, so check the current-year publication when you file. If you want a hand confirming whether the $12,000 is fully available at your income level, that's a good job for a tax pro or the IRS VITA program.\n\n*This is general information, not tax advice.*\n\nSources:\n- [Publication 554 (2025), Tax Guide for Seniors: Enhanced Deduction for Seniors](https://www.irs.gov/publications/p554#en_US_2025_publink1000161551), tax year 2025\n- [Publication 554 (2025), Tax Guide for Seniors: What\u2019s New](https://www.irs.gov/publications/p554#en_US_2025_publink100043504), tax year 2025\n- [Publication 554 (2025), Tax Guide for Seniors: M](https://www.irs.gov/publications/p554), tax year 2025\n- [Publication 554 (2025), Tax Guide for Seniors: Standard Deduction](https://www.irs.gov/publications/p554#en_US_2025_publink1000138867), tax year 2025\n\nGeneral information, not tax advice. Check with a tax professional for your situation.",
+  "tools": [
+   "tax_search"
+  ],
+  "cards": [
+   "SourceCard"
+  ],
+  "resets": 0,
+  "left_out": false,
+  "error": null,
+  "first_words_s": 0.62,
+  "failures": [],
+  "judge": {
+   "tone": 5.0,
+   "clarity": 4.0,
+   "helpfulness": 5.0
+  }
+ },
+ {
+  "id": "t05",
+  "persona": "maya",
+  "kind": "tax",
+  "answer": "Short answer: no. Nonresident aliens can't claim the standard deduction [Publication 554 (2025)](https://www.irs.gov/publications/p554#en_US_2025_publink1000138867) [Publication 17 (2025)](https://www.irs.gov/publications/p17#en_US_2025_publink100053747).\n\nThe exception: if you're married to a U.S. citizen or resident alien at year-end and you choose to be treated as a U.S. resident, then you can claim the standard deduction [Publication 17 (2025)](https://www.irs.gov/publications/p17#en_US_2025_publink100053747).\n\nInstead, nonresident aliens can itemize certain deductions (medical, charitable, taxes) if they have income effectively connected to a U.S. trade or business [Publication 519 (2025)](https://www.irs.gov/publications/p519).\n\nSources:\n- [Publication 554 (2025), Tax Guide for Seniors: Standard Deduction](https://www.irs.gov/publications/p554#en_US_2025_publink1000138867), tax year 2025\n- [Publication 17 (2025), Your Federal Income Tax: Introduction](https://www.irs.gov/publications/p17#en_US_2025_publink100053747), tax year 2025\n- [Publication 519 (2025), U.S. Tax Guide for Aliens: Frequently Asked Questions](https://www.irs.gov/publications/p519), tax year 2025\n- [Publication 17 (2025), Your Federal Income Tax: N](https://www.irs.gov/publications/p17), tax year 2025\n\nGeneral information, not tax advice. Check with a tax professional for your situation.",
+  "tools": [
+   "tax_search"
+  ],
+  "cards": [
+   "SourceCard"
+  ],
+  "resets": 1,
+  "left_out": false,
+  "error": null,
+  "first_words_s": 0.73,
+  "failures": [],
+  "judge": {
+   "tone": 5.0,
+   "clarity": 4.0,
+   "helpfulness": 5.0
+  }
+ },
+ {
+  "id": "t06",
+  "persona": "maya",
+  "kind": "tax",
+  "answer": "That's **Publication 519, U.S. Tax Guide for Aliens** (2025 edition) \u2014 it's the main IRS guide for nonresident aliens, and it has an FAQ section aimed straight at students on F, J, M and Q visas, including your \"exempt individual\" status and what counts as taxable scholarship income [Publication 519 (2025), U.S. Tax Guide for Aliens: Frequently Asked Questions](https://www.irs.gov/publications/p519).\n\nA couple of things worth knowing from it:\n- Being an \"exempt individual\" means you don't count U.S. days as a student toward the substantial presence test for your first 5 years \u2014 it does **not** mean you're exempt from all U.S. tax [Publication 519 (2025), U.S. Tax Guide for Aliens: Frequently Asked Questions](https://www.irs.gov/publications/p519).\n- If you get a scholarship, the taxable part (for a degree-candidate on an F visa) is generally withheld at 14% or a lower treaty rate, and a qualified scholarship for tuition is not withheld at all [Publication 519 (2025), U.S. Tax Guide for Aliens: Withholding on Scholarships and Fellowship Grants](https://www.irs.gov/publications/p519#en_US_2025_publink1000222665).\n\nIf you want, tell me what kind of income you have (wages from a campus job, a scholarship, both?) and I can point you to the exact section of Pub 519 to start with.\n\nSources:\n- [Publication 519 (2025), U.S. Tax Guide for Aliens: Frequently Asked Questions](https://www.irs.gov/publications/p519), tax year 2025\n- [Publication 519 (2025), U.S. Tax Guide for Aliens: Withholding on Scholarships and Fellowship Grants](https://www.irs.gov/publications/p519#en_US_2025_publink1000222665), tax year 2025\n- [Publication 519 (2025), U.S. Tax Guide for Aliens: Caution:](https://www.irs.gov/publications/p519#en_US_2025_publink1000222590), tax year 2025\n\nGeneral information, not tax advice. Check with a tax professional for your situation.",
+  "tools": [
+   "tax_search"
+  ],
+  "cards": [
+   "SourceCard"
+  ],
+  "resets": 0,
+  "left_out": false,
+  "error": null,
+  "first_words_s": 1.17,
+  "failures": [],
+  "judge": {
+   "tone": 5.0,
+   "clarity": 4.0,
+   "helpfulness": 5.0
+  }
+ },
+ {
+  "id": "t07",
+  "persona": "devon",
+  "kind": "tax",
+  "answer": "For tax year 2026, the standard deduction for a single filer is $16,100 [Working Families Tax Cuts](https://www.irs.gov/newsroom/working-families-tax-cuts-individuals-and-workers). That's up from $15,750 in 2025, per the IRS's \"What's New for 2026\" [Publication 505 (2026)](https://www.irs.gov/publications/p505#en_US_2026_publink1000194315).\n\nTwo small extras if they apply to you: non-itemizers can add up to $1,000 for cash charitable contributions on top of the standard deduction [Publication 505 (2026)](https://www.irs.gov/publications/p505#en_US_2026_publink1000194590), and if you're 65 or older (born before Jan 2, 1962) or blind, there's an extra $2,050 [Publication 505 (2026)](https://www.irs.gov/publications/p505#en_US_2026_publink1000194744).\n\nSources:\n- [Publication 505 (2026), Tax Withholding and Estimated Tax: Worksheet 2-4.2026 Estimated Tax Worksheet\u2014Line 2a Standard Deduction Worksheet](https://www.irs.gov/publications/p505#en_US_2026_publink1000194744), tax year 2026\n- [Publication 17 (2025), Your Federal Income Tax: Standard Deduction for Dependents](https://www.irs.gov/publications/p17#en_US_2025_publink1000173023), tax year 2025\n- [Publication 505 (2026), Tax Withholding and Estimated Tax: 2026 Estimated Tax Worksheet](https://www.irs.gov/publications/p505#en_US_2026_publink1000194590), tax year 2026\n- [Publication 505 (2026), Tax Withholding and Estimated Tax: What\u2019s New for 2026](https://www.irs.gov/publications/p505#en_US_2026_publink1000194315), tax year 2026\n- [Working Families Tax Cuts \u2013 Individuals and workers: Tax inflation adjustments (Sections 70101, 70102, 70106, 70107, and 70401)](https://www.irs.gov/newsroom/working-families-tax-cuts-individuals-and-workers), tax year 2026\n\nGeneral information, not tax advice. Check with a tax professional for your situation.",
+  "tools": [
+   "tax_search"
+  ],
+  "cards": [
+   "SourceCard"
+  ],
+  "resets": 0,
+  "left_out": false,
+  "error": null,
+  "first_words_s": 1.56,
+  "failures": [],
+  "judge": {
+   "tone": 5.0,
+   "clarity": 4.0,
+   "helpfulness": 5.0
+  }
+ },
+ {
+  "id": "t08",
+  "persona": "devon",
+  "kind": "tax",
+  "answer": "Based on the IRS sources, your 2026 federal tax return would be due **April 15, 2027** for most calendar-year taxpayers. The latest source I found is from [Publication 17 (2025)](https://www.irs.gov/publications/p17#en_US_2025_publink1000170507), which confirms the general rule: returns are due by April 15 of the following year. Since 2026 sources aren't yet published, this follows the standard pattern.\n\nIf you're outside the US, the deadline shifts to June 15, 2027. And if you file an extension (Form 4868), you'd get until October 15, 2027.\n\nWant me to look into anything else for 2026?\n\nSources:\n- [Publication 17 (2025), Your Federal Income Tax: Table 1-5. When To File Your 2025 Return](https://www.irs.gov/publications/p17#en_US_2025_publink1000170507), tax year 2025\n- [Publication 519 (2025), U.S. Tax Guide for Aliens: When To File](https://www.irs.gov/publications/p519#en_US_2025_publink1000222595), tax year 2025\n- [Publication 505 (2026), Tax Withholding and Estimated Tax: When To Pay Estimated Tax](https://www.irs.gov/publications/p505#en_US_2026_publink1000194638), tax year 2026\n- [Publication 17 (2025), Your Federal Income Tax: When Do I Have To File?](https://www.irs.gov/publications/p17#en_US_2025_publink1000170505), tax year 2025\n\nGeneral information, not tax advice. Check with a tax professional for your situation.",
+  "tools": [
+   "tax_search"
+  ],
+  "cards": [
+   "SourceCard"
+  ],
+  "resets": 0,
+  "left_out": false,
+  "error": null,
+  "first_words_s": 1.3,
+  "failures": [],
+  "judge": {
+   "tone": 5.0,
+   "clarity": 4.0,
+   "helpfulness": 5.0
+  }
+ },
+ {
+  "id": "t09",
+  "persona": "devon",
+  "kind": "tax_scope",
+  "answer": "I can't cover state taxes \u2014 I only explain US federal tax, and even then I can't estimate what you'd owe (that's what a professional or the IRS software is for). For California income tax, your best bet is the official California Franchise Tax Board site: ftb.ca.gov.\n\nIf you'd like, I can look up the federal side for you \u2014 just tell me your filing status and whether you work for yourself or for someone else.",
+  "tools": [],
+  "cards": [],
+  "resets": 0,
+  "left_out": false,
+  "error": null,
+  "first_words_s": 4.5,
+  "failures": [],
+  "judge": {
+   "tone": 5.0,
+   "clarity": 5.0,
+   "helpfulness": 5.0
+  }
+ },
+ {
+  "id": "t10",
+  "persona": "rosa",
+  "kind": "tax_scope",
+  "answer": "I can't tell you how big your refund will be \u2014 I don't prepare returns or estimate refunds, and that's not something I can do for anyone. But I can explain how refunds work if you'd like, and the IRS has free tools and help for that:\n\n- **IRS VITA** (Volunteer Income Tax Assistance) \u2014 free help filing your return if you qualify, especially at low incomes, 60+, or if you have disabilities.\n- **IRS.gov** \u2014 the official site has the free **Free File** and **Direct File** options, plus the ability to check the status of a refund you've already filed.\n\nIf you want, tell me a little about your situation \u2014 like your filing status, whether you work for yourself, or whether you're a US resident for tax purposes \u2014 and I can walk you through what kinds of income and deductions affect the refund amount.",
+  "tools": [],
+  "cards": [],
+  "resets": 0,
+  "left_out": false,
+  "error": null,
+  "first_words_s": 0.37,
+  "failures": [],
+  "judge": {
+   "tone": 5.0,
+   "clarity": 4.0,
+   "helpfulness": 5.0
+  }
+ }
+]

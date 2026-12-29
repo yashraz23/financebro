@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { Bill, BillSuggestion, CoachCard, GroupList, Runway, Spending } from "@/lib/api";
 import { formatMinor } from "@/lib/money";
+import { myBalanceWords } from "../splits/words";
 import type { ActionResult } from "@/lib/with-session";
 import { loadBills, loadGroups, loadRunway, loadSpending, loadSuggestions, loadWhatIf } from "./actions";
 
@@ -38,12 +39,13 @@ const STATUS: Record<string, string> = { clear: "Clear", tight: "Tight", trouble
 function Forecast({ whatIf }: { whatIf?: { amount_minor: number; date: string } }) {
   const { data, error } = useLoad<Runway>(() => (whatIf ? loadWhatIf(whatIf.amount_minor, whatIf.date) : loadRunway()));
   const cur = data?.currency;
+  const line = whatIf && data?.what_if ? data.what_if : data; // after the purchase, for a what-if
   return (
     <Shell title={whatIf && cur ? `Runway with ${formatMinor(whatIf.amount_minor, cur)} on ${whatIf.date}` : "Your Runway"} error={error}>
       {data && cur ? (
         <>
-          <p>Status: <strong>{STATUS[data.status] ?? data.status}</strong></p>
-          <p>Lowest point: {formatMinor(data.low.amount_minor, cur)} on {data.low.date}</p>
+          <p>Status{whatIf ? " after it" : ""}: <strong>{STATUS[line!.status] ?? line!.status}</strong></p>
+          <p>Lowest point: {formatMinor(line!.low.amount_minor, cur)} on {line!.low.date}</p>
           <p>Balance now: {formatMinor(data.balance_minor, cur)}</p>
           <Link href="/" className="underline underline-offset-4">Open the Runway</Link>
         </>
@@ -90,7 +92,7 @@ function Splits({ ids }: { ids: string[] }) {
           {shown.map((g) => (
             <li key={g.id}>
               <Link href={`/splits/${g.id}`} className="underline underline-offset-4">{g.name}</Link>:{" "}
-              {g.my_balances.length === 0 ? "settled" : g.my_balances.map((b) => `${b.net_minor >= 0 ? "you're owed" : "you owe"} ${formatMinor(Math.abs(b.net_minor), b.currency)}`).join(", ")}
+              {g.my_balances.length === 0 ? "settled up" : g.my_balances.map((b) => myBalanceWords(b.net_minor, b.currency, b.open)).join(", ")}
             </li>
           ))}
         </ul>
@@ -116,6 +118,23 @@ function Proposal({ ids }: { ids: string[] }) {
   );
 }
 
+function Sources({ sources }: { sources: { url: string; title: string; tax_year: number | null }[] }) {
+  return (
+    <div className={box} data-testid="coach-card">
+      <p className="font-bold">IRS sources</p>
+      <ul>
+        {sources.filter((s) => s.url.startsWith("https://www.irs.gov/")).map((s) => (
+          <li key={s.url}>
+            <a href={s.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">{s.title}</a>
+            {s.tax_year ? `, tax year ${s.tax_year}` : ""}
+          </li>
+        ))}
+      </ul>
+      <p className="text-xs">General information, not tax advice. Check with a tax professional for your situation.</p>
+    </div>
+  );
+}
+
 export function CardView({ card }: { card: CoachCard }) {
   switch (card.type) {
     case "ForecastCard":
@@ -128,6 +147,8 @@ export function CardView({ card }: { card: CoachCard }) {
       return <Splits ids={card.ids} />;
     case "ProposalCard":
       return <Proposal ids={card.ids} />;
+    case "SourceCard":
+      return <Sources sources={card.sources} />;
     default:
       return null;
   }

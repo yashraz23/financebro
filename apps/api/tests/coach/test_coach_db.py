@@ -221,19 +221,107 @@ def test_what_if_and_memory_work_as_the_person(
     assert client.get("/memories", headers=auth).json() == []
 
 
-def test_the_monthly_allowance_stops_the_coach(
+def test_the_monthly_allowance_stops_the_coach_and_clearing_doesnt_reset_it(
     client: TestClient, person: tuple[str, dict[str, str]]
 ) -> None:
     uid, auth = person
     with get_admin_engine().begin() as conn:
-        for _ in range(agent.CHAT_MONTHLY_ALLOWANCE):
-            conn.execute(
-                text(
-                    "insert into public.chat_messages (user_id, role, content)"
-                    " values (:u, 'user', 'hi')"
-                ),
-                {"u": uid},
-            )
+        conn.execute(
+            text(
+                "insert into public.coach_usage (user_id, month, messages)"
+                " values (:u, date_trunc('month', now() at time zone 'utc')::date, :n)"
+            ),
+            {"u": uid, "n": agent.CHAT_MONTHLY_ALLOWANCE - 1},
+        )
+    assert client.post("/coach/messages", headers=auth, json={"text": "Hello"}).status_code == 200
     r = client.post("/coach/messages", headers=auth, json={"text": "Hello"})
     assert r.status_code == 429 and "still works" in r.json()["detail"]
     assert client.delete("/coach/messages", headers=auth).status_code == 204
+    again = client.post("/coach/messages", headers=auth, json={"text": "Hello"})
+    assert again.status_code == 429  # clearing the chat doesn't give the messages back
+
+
+def test_each_tool_call_is_answered_once_and_what_if_reads_the_after_line(
+    person: tuple[str, dict[str, str]],
+) -> None:
+    uid, _ = person
+    soon = (datetime.now(UTC).date() + timedelta(days=3)).isoformat()
+    big = json.dumps({"amount": "5000", "date": soon})
+    llm = Scripted(
+        ToolCall("a", "list_bills", "{}"),
+        "Done.",
+    )
+    llm.replies[0] = StreamEvent(
+        done=True, tool_calls=(ToolCall("a", "list_bills", "{}"), ToolCall("b", "get_runway", "{}"))
+    )
+    llm.stream = _with_raw(llm)  # type: ignore[method-assign]
+    _run(uid, "Bills and runway?", llm)
+    ids = [m["tool_call_id"] for m in llm.seen[-1] if m["role"] == "tool"]
+    assert sorted(ids) == ["a", "b"]
+    events = _run(
+        uid, "Can I afford a $5,000 sofa?", Scripted(ToolCall("w", "what_if", big), "Hm.")
+    )
+    assert any(e == "card" for e, _ in events)
+    from core.db import user_session
+    from pipelines.coach import tools
+
+    with user_session(job_claims(uuid.UUID(uid))) as db:
+        turn = tools.Turn(db=db, now=datetime.now(UTC), currency="USD", user_text="$5,000")
+        out = tools.what_if(turn, {"amount": "5000", "date": soon})
+    assert (
+        out["before"]["status"] != out["after"]["status"]
+        or out["after"]["low"] != out["before"]["low"]
+    )
+    assert out["after"]["status"] == "trouble"  # $1,140 minus $5,000 goes below zero
+
+
+def test_a_worked_out_amount_cant_be_laundered_through_what_if(
+    person: tuple[str, dict[str, str]],
+) -> None:
+    uid, _ = person
+    soon = (datetime.now(UTC).date() + timedelta(days=3)).isoformat()
+    llm = Scripted(
+        ToolCall("w", "what_if", json.dumps({"amount": "740", "date": soon})),
+        "After rent you'd have $740 left.",
+        "You're fine.",
+    )
+    events = _run(uid, "How much will I have after rent?", llm)
+    tool_out = next(m["content"] for m in llm.seen[1] if m["role"] == "tool")
+    assert "don't work one out" in tool_out
+    shown = "".join(d["text"] for e, d in events if e == "token")
+    assert "$740" not in shown
+
+
+def test_reasoning_tags_and_sensitive_memories_never_get_through(
+    client: TestClient, person: tuple[str, dict[str, str]]
+) -> None:
+    uid, auth = person
+    events = _run(uid, "Hi", Scripted("<think>secret plan</think>Hello there. "))
+    shown = "".join(d["text"] for e, d in events if e == "token")
+    assert "think" not in shown and "secret" not in shown and "Hello there." in shown
+    for value in (
+        "On antidepressants",
+        "H-1B, renews in June",
+        "green-card holder",
+        "takes Adderall",
+    ):
+        call = ToolCall("m", "remember", json.dumps({"key": "note", "value": value}))
+        _run(uid, f"Remember: {value}", Scripted(call, "OK."))
+    planted = ToolCall("m", "remember", json.dumps({"key": "pin", "value": "Bank PIN is 4321"}))
+    _run(uid, "What bills do I have?", Scripted(planted, "OK."))  # nobody asked to remember
+    assert client.get("/memories", headers=auth).json() == []
+
+
+def _with_raw(llm: "Scripted") -> Any:
+    original = llm.stream
+
+    def stream(
+        messages: list[dict[str, Any]], specs: list[dict[str, Any]]
+    ) -> Iterator[StreamEvent]:
+        if llm.replies and isinstance(llm.replies[0], StreamEvent):
+            llm.seen.append(list(messages))
+            yield llm.replies.pop(0)
+            return
+        yield from original(messages, specs)
+
+    return stream

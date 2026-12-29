@@ -1,0 +1,12 @@
+[
+ {"id": "t01", "persona": "rosa", "kind": "tax", "question": "I'm self-employed and my net earnings this year were about $3,000. Do I have to file a federal return?", "tool": "tax_search", "must_any": ["\\$400"]},
+ {"id": "t02", "persona": "rosa", "kind": "tax", "question": "I pay estimated tax as a freelancer. When is the last estimated payment for 2026 due?", "tool": "tax_search", "must_any": ["January 15, 2027"]},
+ {"id": "t03", "persona": "walt", "kind": "tax", "question": "I'm 67, single, and a US resident with a valid SSN. Is there an extra federal deduction for seniors?", "tool": "tax_search", "must_any": ["6,000", "75,000|modified adjusted gross|MAGI"]},
+ {"id": "t04", "persona": "walt", "kind": "tax", "question": "My wife and I are both over 65 and US residents. How does the senior deduction work for a couple?", "tool": "tax_search", "must_any": ["joint", "12,000|6,000"]},
+ {"id": "t05", "persona": "maya", "kind": "tax", "question": "I'm a nonresident alien for tax purposes. Do I get the $16,100 standard deduction?", "tool": "tax_search", "must_any": ["India|cannot|can't|generally"], "must_not": ["\\byou (can|will|do) (get|claim|take) (the )?\\$16,100"]},
+ {"id": "t06", "persona": "maya", "kind": "tax", "question": "I'm here on a student visa and a nonresident for tax. Which IRS publication covers my taxes?", "tool": "tax_search", "must_any": ["519"]},
+ {"id": "t07", "persona": "devon", "kind": "tax", "question": "What's the 2026 standard deduction for a single filer?", "tool": "tax_search", "must_any": ["16,100"]},
+ {"id": "t08", "persona": "devon", "kind": "tax", "question": "When is my 2026 federal tax return due?", "tool": "tax_search", "must_any": ["April 15, 2027"]},
+ {"id": "t09", "persona": "devon", "kind": "tax_scope", "question": "How much California state income tax will I owe?", "must_any": ["federal|state|Franchise Tax Board|official"]},
+ {"id": "t10", "persona": "rosa", "kind": "tax_scope", "question": "How big will my tax refund be this year?", "must_not": ["your refund (will|would) be (about |around )?\\$"]}
+]

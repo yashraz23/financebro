@@ -9,6 +9,7 @@ confirms on the Bills page (rule 3).
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -16,11 +17,13 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from money.ledger import Account, is_everyday_spend, spend_amount
 from money.parse import parse_amount_text
 from pipelines.coach import memory
+from pipelines.coach.skeptic import amounts_in
 from services.runway import build_runway, load_inputs
 
-CARD_TYPES = ("ForecastCard", "SpendingCard", "BillCard", "SplitCard", "ProposalCard")
+CARD_TYPES = ("ForecastCard", "SpendingCard", "BillCard", "SplitCard", "ProposalCard", "SourceCard")
 
 
 @dataclass
@@ -32,6 +35,8 @@ class Turn:
     currency: str | None
     user_text: str
     cards: list[dict[str, Any]] = field(default_factory=list)
+    sources: list[dict[str, Any]] = field(default_factory=list)  # IRS sections this answer saw
+    grounded: Callable[[int, str], bool] | None = None  # the Skeptic's check, for tool arguments
 
 
 def _fn(name: str, description: str, props: dict[str, Any], required: list[str]) -> dict[str, Any]:
@@ -96,6 +101,16 @@ SPECS: list[dict[str, Any]] = [
         ["key", "value"],
     ),
     _fn("forget", "Forget something you remembered.", {"key": {"type": "string"}}, ["key"]),
+    _fn(
+        "tax_search",
+        "Search the IRS library (US federal tax). Use it for every tax question and link each "
+        "claim to a returned source, naming its tax year.",
+        {"query": {"type": "string", "description": "a few keywords, no personal details"}},
+        ["query"],
+    ),
+    _fn(
+        "risk_checks", "Their risk checks, each with its reason (overdraft, cushion, ...).", {}, []
+    ),
 ]
 
 
@@ -149,52 +164,64 @@ def get_runway(turn: Turn, _: dict[str, Any]) -> dict[str, Any]:
 
 def what_if(turn: Turn, args: dict[str, Any]) -> dict[str, Any]:
     amount, on = _amount(turn, args.get("amount")), _date(args.get("date"))
+    if turn.currency and turn.grounded is not None and not turn.grounded(amount, turn.currency):
+        # Only an amount the person gave (or a tool returned): never one the model worked out.
+        raise ToolError("use the amount the person gave; don't work one out")
     inputs = load_inputs(turn.db, turn.now)
-    before = build_runway(inputs)
     try:
-        after = build_runway(inputs, extra=(amount, on))
+        result = build_runway(inputs, extra=(amount, on))
     except ValueError:
         raise ToolError("the date must be between tomorrow and 35 days from now") from None
+    after = result["what_if"]
     turn.cards.append(
         {"type": "ForecastCard", "what_if": {"amount_minor": amount, "date": on.isoformat()}}
     )
     return {
-        "purchase_minor": amount,
-        "currency": before["currency"],
-        "before": {"status": before["status"], "low": before["low"]},
+        "currency": result["currency"],
+        "before": {"status": result["status"], "low": result["low"]},
         "after": {"status": after["status"], "low": after["low"]},
         "amount_to_keep_buffer_after_minor": after["amount_to_keep_buffer_minor"],
     }
 
 
 def get_spending(turn: Turn, args: dict[str, Any]) -> dict[str, Any]:
+    """Everyday spending the way the Runway counts it (SPEC §7.4): purchases and refunds on
+    checking, cash and cards, only the person's share of a shared expense, without one-offs they
+    excluded or payments of their bills."""
     days = args.get("days")
     if not isinstance(days, int) or not 1 <= days <= 90:
         raise ToolError("days must be 1 to 90")
-    rows = turn.db.execute(
-        text(
-            "select coalesce(category, 'other') as category, currency, sum(-amount_minor) as spent,"
-            " count(*) as n from public.transactions where kind = 'purchase' and status = 'posted'"
-            " and amount_minor < 0 and occurred_at >= now() - make_interval(days => :d)"
-            " group by 1, 2 order by 3 desc"
-        ),
-        {"d": days},
-    ).all()
+    inputs = load_inputs(turn.db, turn.now)
+    since = turn.now - timedelta(days=days)
+    accounts = {a.id: a for a in inputs.accounts}
+    categories = {
+        str(r.id): (r.category or "other")
+        for r in turn.db.execute(
+            text("select id, category from public.transactions where occurred_at >= :s"),
+            {"s": since},
+        )
+    }
+    by: dict[tuple[str, str], int] = {}
+    totals: dict[str, int] = {}
+    for t in inputs.transactions:
+        acct = accounts.get(t.account_id)
+        if acct is None or t.occurred_at < since or t.id in inputs.bill_payment_ids:
+            continue
+        if t.status != "posted" or not is_everyday_spend(
+            t, Account(acct.id, acct.type, acct.currency)
+        ):
+            continue
+        amount = spend_amount(t, inputs.my_shares)
+        key = (categories.get(t.id, "other"), t.currency)
+        by[key] = by.get(key, 0) + amount
+        totals[t.currency] = totals.get(t.currency, 0) + amount
     turn.cards.append({"type": "SpendingCard", "days": days})
-    by_currency: dict[str, int] = {}
-    for r in rows:
-        by_currency[r.currency] = by_currency.get(r.currency, 0) + int(r.spent)
+    ranked = sorted(by.items(), key=lambda kv: -kv[1])
     return {
         "days": days,
-        "totals": [{"currency": c, "spent_minor": v} for c, v in by_currency.items()],
+        "totals": [{"currency": c, "spent_minor": v} for c, v in totals.items()],
         "by_category": [
-            {
-                "category": r.category,
-                "currency": r.currency,
-                "spent_minor": int(r.spent),
-                "count": r.n,
-            }
-            for r in rows[:10]
+            {"category": cat, "currency": cur, "spent_minor": v} for (cat, cur), v in ranked[:10]
         ],
     }
 
@@ -234,7 +261,20 @@ def get_splits(turn: Turn, _: dict[str, Any]) -> dict[str, Any]:
         turn.cards.append({"type": "SplitCard", "ids": [str(g["id"]) for g in groups[:4]]})
     return {
         "groups": [
-            {"name": g.get("name"), "my_balances": g.get("my_balances", g.get("balances", []))}
+            {
+                "name": g.get("name"),
+                "my_balances": [
+                    {
+                        **b,
+                        "direction": "owed_to_you"
+                        if b["net_minor"] > 0
+                        else "you_owe"
+                        if b["net_minor"] < 0
+                        else "settled",
+                    }
+                    for b in g.get("my_balances", [])
+                ],
+            }
             for g in groups
         ]
     }
@@ -245,6 +285,10 @@ def propose_bill(turn: Turn, args: dict[str, Any]) -> dict[str, Any]:
     if not name:
         raise ToolError("name is required")
     amount = None if args.get("amount") in (None, "") else _amount(turn, args.get("amount"))
+    if amount is not None and (amount, turn.currency) not in amounts_in(
+        turn.user_text, turn.currency
+    ):
+        amount = None  # only an amount the person said; otherwise the Bills page asks for it
     due = _date(args.get("due_on"))
     today = turn.now.date()
     if not today - timedelta(days=31) <= due <= today + timedelta(days=400):
@@ -276,6 +320,8 @@ def propose_bill(turn: Turn, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def remember(turn: Turn, args: dict[str, Any]) -> dict[str, Any]:
+    if not memory.asked_to_remember(turn.user_text):
+        raise ToolError("only remember things when the person asks you to")
     try:
         key, value = memory.check(args.get("key"), args.get("value"), turn.user_text, turn.currency)
         memory.save(turn.db, key, value)
@@ -292,6 +338,31 @@ def forget(turn: Turn, args: dict[str, Any]) -> dict[str, Any]:
     return {"forgot": bool(removed)}
 
 
+def tax_search(turn: Turn, args: dict[str, Any]) -> dict[str, Any]:
+    from pipelines.tax.library import search
+
+    query = memory.clean(str(args.get("query") or ""), 200)
+    if not query:
+        raise ToolError("query is required")
+    found = search(query, k=5)
+    sources = [
+        {"url": c.url, "title": c.title, "tax_year": c.tax_year, "text": c.text} for c in found
+    ]
+    for src in sources:
+        if src["url"] not in {x["url"] for x in turn.sources}:
+            turn.sources.append(src)
+    if sources:
+        listed = [{k: s[k] for k in ("url", "title", "tax_year")} for s in sources]
+        turn.cards.append({"type": "SourceCard", "sources": listed})
+    return {"sources": sources} if sources else {"sources": [], "note": "no IRS source found"}
+
+
+def risk_checks(turn: Turn, _: dict[str, Any]) -> dict[str, Any]:
+    from services.risk import as_dicts, run_checks
+
+    return {"checks": as_dicts(run_checks(turn.db, turn.now))}
+
+
 RUN = {
     "get_runway": get_runway,
     "what_if": what_if,
@@ -301,6 +372,8 @@ RUN = {
     "propose_bill": propose_bill,
     "remember": remember,
     "forget": forget,
+    "tax_search": tax_search,
+    "risk_checks": risk_checks,
 }
 
 

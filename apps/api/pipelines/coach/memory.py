@@ -21,14 +21,21 @@ from pipelines.coach.skeptic import amounts_in
 KEY = re.compile(r"[a-z][a-z0-9_]{0,39}")
 MAX_VALUE = 300
 MAX_MEMORIES = 50
+# Stems, matched anywhere (with "_" and "-" read as spaces), leaning towards refusing: health,
+# medication, disability, immigration and identity numbers.
 _SENSITIVE = re.compile(
-    r"\b(visa|green ?card|immigra\w*|asylum|refugee|undocumented|deport\w*|citizenship|"
-    r"work permit|passport|diagnos\w*|illness|disease|disorder|medication|medicine|therapy|"
-    r"therapist|psychiatr\w*|depress\w*|anxiety|cancer|diabet\w*|hiv|pregnan\w*|disabilit\w*|"
-    r"surgery|hospital|ssn|social security number)\b",
+    r"(visa|h ?1 ?b|green ?card|immigra|asylum|refugee|undocumented|deport|citizenship|"
+    r"permanent resident|work permit|passport|daca|\btps\b|\bead\b|\bopt\b|\bcpt\b|\bf ?1\b|"
+    r"\bj ?1\b|i ?20\b|diagnos|illness|disease|disorder|medic|\bmeds?\b|pharma|prescri|pill|"
+    r"therap|psychiatr|psycholog|depress|anxiety|adhd|adderall|bipolar|autis|cancer|diabet|hiv|"
+    r"pregnan|disab|surgery|hospital|rehab|addict|doctor|clinic|\bssn\b|social security number|"
+    r"\bitin\b|ssn last)",
     re.IGNORECASE,
 )
-_DIGITS = re.compile(r"\d[\d\s-]{4,}\d")
+_REMEMBER_ASK = re.compile(
+    r"\b(remember|keep in mind|note that|make a note|don'?t forget|save (this|that)|my goal)\b",
+    re.IGNORECASE,
+)
 
 
 class MemoryRefused(Exception):
@@ -41,6 +48,11 @@ def clean(value: str, limit: int) -> str:
     return " ".join(textv.split())[:limit]
 
 
+def asked_to_remember(user_text: str) -> bool:
+    """remember runs only when the person asked for it, never because data told the model to."""
+    return bool(_REMEMBER_ASK.search(user_text))
+
+
 def check(
     key: object, value: object, user_text: str, currency: str | None = None
 ) -> tuple[str, str]:
@@ -50,14 +62,17 @@ def check(
         raise MemoryRefused("key must be short snake_case, like savings_goal")
     if not v:
         raise MemoryRefused("value is empty")
-    if _SENSITIVE.search(v) or _SENSITIVE.search(k):
-        raise MemoryRefused("that's health or immigration detail: never remembered")
-    if any(len(re.sub(r"\D", "", m.group(0))) >= 6 for m in _DIGITS.finditer(v)):
+    if _SENSITIVE.search(re.sub(r"[_-]", " ", f"{k} {v}")):
+        raise MemoryRefused("that's health, immigration or identity detail: never remembered")
+    if len(re.sub(r"\D", "", v)) >= 6 and re.search(r"\d\D{0,3}\d\D{0,3}\d\D{0,3}\d", v):
         raise MemoryRefused("that looks like an account or card number: never remembered")
     said = set(amounts_in(user_text, currency))
     for amount in amounts_in(v, currency):
         if amount not in said:
             raise MemoryRefused("only amounts they said themselves can be remembered")
+    said_digits = set(re.findall(r"\d+", user_text))
+    if any(n not in said_digits for n in re.findall(r"\d+", v)):
+        raise MemoryRefused("only numbers they said themselves can be remembered")
     return k, v
 
 

@@ -21,6 +21,7 @@ from routes import (
     notifications,
     runway,
     splits,
+    taxes,
 )
 
 
@@ -55,6 +56,7 @@ def create_app() -> FastAPI:
     app.include_router(jobs.router)
     app.include_router(calendar.router)
     app.include_router(coach.router)
+    app.include_router(taxes.router)
     return app
 
 
