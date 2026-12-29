@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { DeleteEverything } from "./delete-everything";
+import { ExportButton } from "./export-button";
 
 export const metadata: Metadata = { title: "Your data" };
 
@@ -13,9 +14,7 @@ export default function YourDataPage() {
           One file (JSON) with everything stored about you: balances, spending, bills, income, your groups&apos; shared
           expenses, notices, Coach chat and memories. Screenshots aren&apos;t in it; they&apos;re deleted within a day anyway.
         </p>
-        <a href="/more/data/export" download className="self-start rounded-md bg-sign-yellow px-4 py-3 font-bold text-asphalt">
-          Download my data
-        </a>
+        <ExportButton />
       </section>
       <DeleteEverything />
     </main>

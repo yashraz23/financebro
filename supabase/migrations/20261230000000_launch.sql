@@ -61,7 +61,25 @@ language sql
 security definer
 set search_path = ''
 as $$
-  insert into public.waitlist (email) values (lower(trim(p_email))) on conflict do nothing;
+  insert into public.waitlist (email)
+  select lower(trim(p_email))
+  where not exists (select 1 from auth.users u where lower(u.email) = lower(trim(p_email)))
+  on conflict do nothing;
+$$;
+
+-- A new login's profile. As before, plus: an anonymous login is a demo from its first moment, even
+-- if it never loads a demo person, so the paid AI jobs skip it; and an account leaves the waitlist.
+create or replace function public.handle_new_user() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  insert into public.profiles (user_id, is_demo) values (new.id, coalesce(new.is_anonymous, false))
+  on conflict (user_id) do nothing;
+  delete from public.waitlist w where w.email = lower(new.email);
+  return new;
+end;
 $$;
 
 -- Supabase Auth calls this before creating any login, so a paused signup holds even for someone
@@ -254,3 +272,29 @@ revoke execute on function public.demo_stays_demo() from public, anon, authentic
 create trigger demo_stays_demo before update of is_anonymous on auth.users
   for each row when (old.is_anonymous and not new.is_anonymous)
   execute function public.demo_stays_demo();
+
+-- What a Coach answer cost, written after it ends. If the person deleted their account meanwhile,
+-- the cost is still counted, without them: otherwise deleting mid-answer would hide the spending.
+create function public.record_coach_cost(p_model text, p_provider text, p_input integer,
+                                         p_output integer, p_cost bigint, p_ok boolean) returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  uid uuid := (select auth.uid());
+  who uuid;
+begin
+  if uid is null then
+    raise exception 'not signed in' using errcode = 'SP403';
+  end if;
+  select u.id into who from auth.users u where u.id = uid for key share;
+  insert into public.llm_usage (user_id, role, model, provider, input_tokens, output_tokens,
+                                cost_micro_usd, ok)
+  values (who, 'coach', p_model, p_provider, p_input, p_output, p_cost, p_ok);
+end;
+$$;
+revoke execute on function public.record_coach_cost(text, text, integer, integer, bigint, boolean)
+  from public, anon, service_role;
+grant execute on function public.record_coach_cost(text, text, integer, integer, bigint, boolean)
+  to authenticated;

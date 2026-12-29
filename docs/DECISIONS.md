@@ -871,3 +871,15 @@ and in repeat charges (M5 part 2).
   once the hosted project exists (DEPLOY section 7).
 - **Not done here:** paid hosting is a checklist in DEPLOY, because it spends money. The privacy
   page and terms are plain-English drafts that no lawyer has read.
+- **Fixed after the M8 review (2026-12-29, same PR):**
+  - A login counts as a demo from the moment it's created, so one that never picks a person can't
+    reach the paid AI through a calendar import.
+  - A Coach answer's cost is counted even if the account is deleted before it ends.
+  - Invited people see the sign-up form while signups are paused; signing up removes the waitlist
+    row.
+  - Starting another demo person erases the old copy only once the new one has started, and a
+    visitor whose demo was swept can start again.
+  - Demo visitors can open `/login` and invite links, so the way to a real account always works.
+  - The waitlist limit uses Cloudflare's `CF-Connecting-IP`, because callers can fake
+    `X-Forwarded-For` on Render.
+  - A failed export says why instead of downloading an error page.

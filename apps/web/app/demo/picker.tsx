@@ -6,7 +6,7 @@ import { useState } from "react";
 import { CAPTCHA_FIRST, useCaptcha } from "@/components/captcha";
 import { runAction } from "@/lib/run-action";
 import { createClient } from "@/lib/supabase/client";
-import { eraseDemo, fillDemo, type Persona } from "./actions";
+import { eraseOldDemo, fillDemo, type Persona } from "./actions";
 
 const PEOPLE: { id: Persona; name: string; about: string; look: string }[] = [
   { id: "maya", name: "Maya", about: "A student with a part-time job and three roommates.", look: "See rent land just before payday, and who owes what." },
@@ -31,14 +31,13 @@ export function DemoPicker({ current }: { current: boolean }) {
     setBusy(persona);
     try {
       const { data } = await supabase.auth.getSession();
-      if (data.session?.user.is_anonymous) {
-        // A login whose data never loaded is used as is; a filled one is erased for a new start.
+      const old = data.session?.user.is_anonymous ? data.session.access_token : null;
+      if (old) {
+        // A demo whose data never loaded is filled now. A used one is replaced, and erased only
+        // once the new one has started.
         const first = await runAction(() => fillDemo(persona));
         if (!first.ok) return setError(first.error);
-        if (!first.data.already) return enter();
-        const erased = await runAction(() => eraseDemo());
-        if (!erased.ok) return setError(erased.error);
-        await supabase.auth.signOut({ scope: "local" });
+        if (first.data.state === "new") return enter();
       }
       const captchaToken = captcha.take();
       if (captchaToken === null) return setError(CAPTCHA_FIRST);
@@ -48,6 +47,7 @@ export function DemoPicker({ current }: { current: boolean }) {
           failed.status === 429 ? "The demo is busy right now. Try again in an hour." : "The demo couldn't start. Try again in a moment.",
         );
       }
+      if (old) void eraseOldDemo(old).catch(() => undefined);
       const filled = await runAction(() => fillDemo(persona));
       if (!filled.ok) return setError(filled.error);
       enter();

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { CAPTCHA_FIRST, useCaptcha } from "@/components/captcha";
 import { readInvite } from "@/lib/invite-stash";
 import { joinWaitlist, signupsOpen } from "@/lib/public-api";
@@ -20,7 +20,18 @@ export function LoginForm() {
   const asked = useSyncExternalStore(nothing, wantsNew, () => false);
   const [chosen, setMode] = useState<Mode | null>(null);
   const mode: Mode = chosen ?? (asked ? "sign-up" : "sign-in");
-  const [paused, setPaused] = useState(false);
+  const [closed, setClosed] = useState(false); // new accounts are paused, except for invited people
+  const [paused, setPaused] = useState(false); // showing the waitlist
+  useEffect(() => {
+    if (mode !== "sign-up") return;
+    let gone = false;
+    void signupsOpen().then((open) => {
+      if (!gone) setClosed(!open);
+    });
+    return () => {
+      gone = true;
+    };
+  }, [mode]);
   const captcha = useCaptcha();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,7 +47,6 @@ export function LoginForm() {
     setNotice(null);
     const supabase = createClient();
     try {
-      if (mode === "sign-up" && !(await signupsOpen())) return setPaused(true);
       const captchaToken = captcha.take();
       if (captchaToken === null) return setError(CAPTCHA_FIRST);
       if (mode === "sign-in") {
@@ -102,6 +112,12 @@ export function LoginForm() {
         {notice && <p>{notice}</p>}
       </div>
       {captcha.widget}
+      {!signingIn && closed && (
+        <p>
+          New accounts are paused right now, unless we invited you.{" "}
+          <button type="button" onClick={() => setPaused(true)} className="underline underline-offset-4">Join the waitlist</button>
+        </p>
+      )}
       {!signingIn && (
         <p className="text-sm">
           You need to be 18 or older. By creating an account you agree to the{" "}
@@ -172,7 +188,7 @@ export function CodeLogin() {
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const captcha = useCaptcha(open);
+  const captcha = useCaptcha();
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

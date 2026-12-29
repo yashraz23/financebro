@@ -21,7 +21,7 @@ from services.export import export
 
 router = APIRouter(tags=["account"])
 _waitlist_limit = RateLimit(5, 3600)
-_waitlist_total = RateLimit(300, 3600)  # everyone together: the address below can be spoofed
+_waitlist_total = RateLimit(300, 3600)  # everyone together
 _export_limit = RateLimit(6, 3600)
 
 
@@ -46,8 +46,10 @@ class WaitlistEntry(BaseModel):
 @router.post("/waitlist")
 def join_waitlist(body: WaitlistEntry, request: Request) -> dict[str, str]:
     """The same answer whether or not the address is already there."""
-    who = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-    who = who or (request.client.host if request.client else "?")
+    # Cloudflare, in front of Render, overwrites this header; a caller can fake X-Forwarded-For.
+    who = request.headers.get("cf-connecting-ip") or (
+        request.client.host if request.client else "?"
+    )
     if not _waitlist_limit.hit(who) or not _waitlist_total.hit("all"):
         raise HTTPException(429, "Too many tries. Wait an hour and try again.")
     with get_engine().begin() as conn:
@@ -79,6 +81,8 @@ def start_demo(
     except DBAPIError as exc:
         if getattr(exc.orig, "sqlstate", None) == "SP409":
             raise HTTPException(409, "This demo is already set up.") from None
+        if getattr(exc.orig, "sqlstate", None) == "SP403":  # swept while its token was still valid
+            raise HTTPException(401, "This demo has ended. Start a new one.") from None
         raise
     return {"persona": body.persona}
 

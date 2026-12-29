@@ -64,7 +64,7 @@ export default function PrivacyPage() {
           <li>Screenshots: until you confirm or discard them, and never more than 24 hours.</li>
           <li>Notices: 180 days.</li>
           <li>Demo visits: about a day.</li>
-          <li>Your email on the waitlist: until you&apos;re invited or ask us to remove it.</li>
+          <li>Your email on the waitlist: until you create an account or ask us to remove it.</li>
           <li>Everything else: until you delete it.</li>
         </ul>
       </Section>

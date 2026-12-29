@@ -34,19 +34,20 @@ export const CAPTCHA_FIRST = "Finish the \u201cI'm not a robot\u201d check first
 
 /** `take()` gives the token for one request (a token works once) and asks for a new one; null
  * means the visitor hasn't passed the check yet; undefined means it's off. */
-export function useCaptcha(shown = true) {
-  const box = useRef<HTMLDivElement>(null);
+export function useCaptcha() {
+  // State, not a ref: a form that hides and shows its check again gets a new one.
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
   const id = useRef<string | null>(null);
   const token = useRef<string | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (!SITE_KEY || !shown) return;
+    if (!SITE_KEY || !box) return;
     let gone = false;
     load()
       .then(() => {
-        if (gone || !box.current || id.current) return;
-        id.current = turnstile()!.render(box.current, {
+        if (gone || id.current) return;
+        id.current = turnstile()!.render(box, {
           sitekey: SITE_KEY,
           callback: (t: string) => (token.current = t),
           "expired-callback": () => (token.current = null),
@@ -58,8 +59,9 @@ export function useCaptcha(shown = true) {
       gone = true;
       if (id.current) turnstile()?.remove(id.current);
       id.current = null;
+      token.current = null;
     };
-  }, [shown]);
+  }, [box]);
 
   const take = useCallback((): string | null | undefined => {
     if (!SITE_KEY) return undefined;
@@ -71,7 +73,7 @@ export function useCaptcha(shown = true) {
 
   const widget = SITE_KEY ? (
     <div>
-      <div ref={box} />
+      <div ref={setBox} />
       {failed && <p role="alert">The robot check didn&apos;t load. Turn off any blocker for this page and reload.</p>}
     </div>
   ) : null;

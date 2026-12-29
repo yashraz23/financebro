@@ -39,7 +39,8 @@ export async function proxy(request: NextRequest) {
     url.search = back ? `?next=${encodeURIComponent(back)}` : "";
     return NextResponse.redirect(url);
   }
-  if (signedIn && path === "/login") {
+  // Demo visitors (anonymous logins) may open /login: that's how they get a real account.
+  if (signedIn && !data?.claims.is_anonymous && path === "/login") {
     const url = request.nextUrl.clone();
     url.pathname = safeNext(request.nextUrl.searchParams.get("next"), request.nextUrl.origin) ?? "/";
     url.search = "";

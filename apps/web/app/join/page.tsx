@@ -21,5 +21,6 @@ export default function JoinPage() {
 
 async function Gate() {
   const session = await getSignedIn();
-  return <JoinView signedIn={session !== null} />;
+  // A demo visitor can't join a real group: they sign in first, like anyone signed out.
+  return <JoinView signedIn={session !== null && !session.demo} />;
 }

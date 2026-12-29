@@ -14,7 +14,9 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from core.admin_db import get_admin_engine
+from core.auth import Claims
 from core.config import get_settings
+from core.llm import Usage
 from main import app
 from pipelines.coach import agent
 from routes import launch
@@ -213,6 +215,41 @@ def test_the_demo_is_erased_after_a_day_and_real_people_are_not(
     assert _sql("select count(*) from public.transactions where user_id = :u", u=old.id)[0][0] == 0
 
 
+def test_a_visitor_is_a_demo_before_picking_anyone(visitor: Callable[[], Person]) -> None:
+    """The paid jobs (calendar, notices) skip is_demo, so it can't depend on /demo being called."""
+    v = visitor()
+    assert _sql("select is_demo from public.profiles where user_id = :u", u=v.id)[0][0] is True
+
+
+def test_a_swept_visitor_is_told_to_start_again(
+    client: TestClient, visitor: Callable[[], Person]
+) -> None:
+    v = visitor()
+    _sql("delete from auth.users where id = :u", u=v.id)
+    assert client.post("/demo", headers=v.auth, json={"persona": "walt"}).status_code == 401
+
+
+def test_deleting_during_a_coach_answer_still_counts_its_cost(
+    visitor: Callable[[], Person],
+) -> None:
+    v = visitor()
+    _sql("delete from auth.users where id = :u", u=v.id)
+    claims = Claims(
+        user_id=uuid.UUID(v.id),
+        email=None,
+        raw={"sub": v.id, "role": "authenticated", "is_anonymous": True},
+    )
+    usage = Usage(
+        model="test-gone", provider="t", input_tokens=1, output_tokens=1, cost_micro_usd=700
+    )
+    before = _sql("select public.demo_spend_today()")[0][0]
+    try:
+        agent._save(claims, agent.Answer(usages=[(usage, True)]))
+        assert _sql("select public.demo_spend_today()")[0][0] == before + 700
+    finally:
+        _sql("delete from public.llm_usage where model = 'test-gone'")
+
+
 def test_a_demo_login_cannot_become_an_account(visitor: Callable[[], Person]) -> None:
     """Supabase Auth would allow it by adding an email, which skips the signup pause."""
     v = visitor()
@@ -260,6 +297,20 @@ def test_paused_signups_hold_even_without_the_page_and_invited_people_get_in(
     _sql("delete from public.waitlist where email = :e", e=email)
 
 
+def test_signing_up_leaves_the_waitlist(make: Callable[[], Person]) -> None:
+    p = make()
+    _sql("select public.join_waitlist(:e)", e=p.email)  # already has an account: not added
+    fresh = f"launch-{uuid.uuid4().hex[:10]}@example.test"
+    _sql("select public.join_waitlist(:e)", e=fresh)
+    waiting = "select count(*) from public.waitlist where email in (:a, :b)"
+    assert _sql(waiting, a=p.email, b=fresh)[0][0] == 1
+    uid = _sign_up(fresh).json()["id"]
+    try:
+        assert _sql(waiting, a=p.email, b=fresh)[0][0] == 0
+    finally:
+        httpx.delete(_url(f"/admin/users/{uid}"), headers=_admin(), timeout=10)
+
+
 def test_signups_pause_by_themselves_at_80_percent_of_the_ai_budget(
     client: TestClient, make: Callable[[], Person], signups: Callable[[str], None]
 ) -> None:
@@ -288,7 +339,8 @@ def test_the_waitlist_limits_each_address(client: TestClient) -> None:
         client.post(
             "/waitlist",
             json={"email": f"lim{i}@example.test"},
-            headers={"X-Forwarded-For": "203.0.113.9"},
+            # Making up a different X-Forwarded-For each time doesn't help.
+            headers={"CF-Connecting-IP": "203.0.113.9", "X-Forwarded-For": f"198.51.100.{i}"},
         ).status_code
         for i in range(6)
     ]

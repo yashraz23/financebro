@@ -245,7 +245,10 @@ Do these in order. Steps 1 to 3 cost money or need a decision, so they are Yash'
 
    A real recovery uses **Database → Backups → Restore** in Supabase, which also brings back the
    cron jobs and vault secrets that this dump leaves out.
-8. **Try it as a stranger** in a private window: open `/demo`, look around as all four people, then
+8. **Check the waitlist limit sees real addresses.** Post to `/waitlist` six times from one
+   computer: the sixth must answer 429. From another network it must still work. (It relies on
+   the `CF-Connecting-IP` header from Cloudflare in front of Render.)
+9. **Try it as a stranger** in a private window: open `/demo`, look around as all four people, then
    sign up with a new address, export, and delete everything.
 
 Day to day, in the SQL editor:

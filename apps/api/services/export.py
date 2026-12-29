@@ -48,7 +48,7 @@ LEFT_OUT: dict[str, str] = {
     "night_watch_runs": "the reminder job's bookkeeping",
     "push_days": "the reminder job's bookkeeping",
     "app_settings": "about the app, not a person",
-    "waitlist": "only for people without an account",
+    "waitlist": "only for people without an account: signing up removes the row",
 }
 
 

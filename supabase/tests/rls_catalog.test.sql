@@ -111,9 +111,10 @@ select is(
         has_function_privilege('authenticated', 'public.join_waitlist(text)', 'EXECUTE'),
         has_function_privilege('authenticated', 'public.before_user_created(jsonb)', 'EXECUTE'),
         has_function_privilege('authenticated', 'public.sweep_demos()', 'EXECUTE'),
+        has_function_privilege('authenticated', 'public.demo_stays_demo()', 'EXECUTE'),
         has_function_privilege('supabase_auth_admin', 'public.before_user_created(jsonb)', 'EXECUTE'),
         has_function_privilege('api_user', 'public.signup_status(bigint)', 'EXECUTE')],
-  array[true, true, false, false, false, false, true, true],
+  array[true, true, false, false, false, false, false, true, true],
   'launch functions run only for the role that needs them'
 );
 select ok(

@@ -42,10 +42,20 @@ test("a stranger tries all four demo people without signing up", async ({ page }
 test("the demo leads to a real sign-up form", async ({ page }) => {
   await page.goto("/demo");
   await pick(page, "Maya");
-  await page.getByRole("button", { name: "Create a free account" }).click();
+  await page.getByTestId("demo-banner").getByRole("link", { name: "Create a free account" }).click();
   await expect(page).toHaveURL(/\/login\?new=1$/);
   await expect(page.getByRole("button", { name: "Create my account" })).toBeVisible();
   await expect(page.getByText(/you agree to the/)).toBeVisible();
+});
+
+test("a demo visitor with an invite link is sent to sign in, and keeps the invite", async ({ page }) => {
+  await page.goto("/demo");
+  await pick(page, "Rosa");
+  await page.goto(`/join#${"a".repeat(43)}`);
+  await expect(page.getByRole("heading", { name: "You've been invited to share costs" })).toBeVisible();
+  await page.getByRole("link", { name: "Sign in or create an account" }).click();
+  await expect(page).toHaveURL(/\/login\?next=\/join$/);
+  await expect(page.getByLabel("Password")).toBeVisible();
 });
 
 test("someone signed in to a real account isn't offered the demo", async ({ page, request }) => {
@@ -67,7 +77,7 @@ test("export my data, then delete everything", async ({ page, request }) => {
   await page.getByRole("link", { name: "Export or delete my data" }).click();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.getByRole("link", { name: "Download my data" }).click(),
+    page.getByRole("button", { name: "Download my data" }).click(),
   ]);
   expect(download.suggestedFilename()).toMatch(/-data-\d{4}-\d\d-\d\d\.json$/);
   const text = readFileSync((await download.path())!, "utf8");
@@ -93,9 +103,9 @@ test("when signups are paused, people can join the waitlist", async ({ page }, i
   test.skip(info.project.name !== "desktop", "the waitlist allows five tries an hour");
   await page.route("**/signup-status", (route) => route.fulfill({ json: { open: false }, headers: { "access-control-allow-origin": "*" } }));
   await page.goto("/login?new=1");
-  await page.getByLabel("Email").fill("someone@example.test");
-  await page.getByLabel("Password").fill("Signup-test-1");
-  await page.getByRole("button", { name: "Create my account" }).click();
+  await expect(page.getByText("New accounts are paused right now, unless we invited you.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create my account" })).toBeEnabled(); // for invited people
+  await page.getByRole("button", { name: "Join the waitlist" }).click();
   await expect(page.getByRole("heading", { name: "New accounts are paused" })).toBeVisible();
   await page.getByLabel("Email for the waitlist").fill(`wait-${Date.now()}@example.test`);
   await page.getByRole("button", { name: "Tell me when there's room" }).click();

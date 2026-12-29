@@ -76,7 +76,8 @@ test("two people on two phones share an expense and agree on the balance", async
     await b.getByLabel("I'm 18 or older").check();
     await shot(b, "m4-join");
     await b.getByRole("button", { name: "Join Flat 4B as Bea" }).click();
-    await expect(b.getByRole("heading", { name: "Flat 4B", level: 1 })).toBeVisible();
+    // exact: the join page's own heading ("Ana invited you to Flat 4B") must not count as joined.
+    await expect(b.getByRole("heading", { name: "Flat 4B", level: 1, exact: true })).toBeVisible();
 
     // Ana adds a $60.00 dinner she paid, split equally. The page shows the API's shares.
     await a.reload();

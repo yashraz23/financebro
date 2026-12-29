@@ -511,14 +511,14 @@ def _strings(value: Any) -> list[str]:
 
 
 def _save(claims: Claims, result: Answer) -> None:
+    # The costs first, on their own: they count even if the account was deleted during the answer.
     try:
         with user_session(claims) as db:
             for usage, ok in result.usages:
                 db.execute(
                     text(
-                        "insert into public.llm_usage (role, model, provider, input_tokens,"
-                        " output_tokens, cost_micro_usd, ok)"
-                        " values ('coach', :m, :p, :i, :o, :c, :ok)"
+                        "select public.record_coach_cost(:m, :p, cast(:i as integer),"
+                        " cast(:o as integer), cast(:c as bigint), :ok)"
                     ),
                     {
                         "m": usage.model,
@@ -529,15 +529,20 @@ def _save(claims: Claims, result: Answer) -> None:
                         "ok": ok,
                     },
                 )
-            content = "".join(result.shown).strip()
-            if content or result.cards:
-                db.execute(
-                    text(
-                        "insert into public.chat_messages (role, content, cards)"
-                        " values ('assistant', :c, cast(:k as jsonb))"
-                    ),
-                    {"c": content[:8000], "k": json.dumps(result.cards)},
-                )
+    except Exception as exc:
+        log.warning("coach cost not saved: %s", type(exc).__name__)
+    content = "".join(result.shown).strip()
+    if not content and not result.cards:
+        return
+    try:
+        with user_session(claims) as db:
+            db.execute(
+                text(
+                    "insert into public.chat_messages (role, content, cards)"
+                    " values ('assistant', :c, cast(:k as jsonb))"
+                ),
+                {"c": content[:8000], "k": json.dumps(result.cards)},
+            )
     except Exception as exc:  # never log the content; a lost history line isn't a failed answer
         log.warning("coach save failed: %s", type(exc).__name__)
 
