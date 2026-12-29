@@ -89,7 +89,13 @@ export type CoachCard =
   | { type: "SpendingCard"; days: number }
   | { type: "BillCard"; ids: string[] }
   | { type: "SplitCard"; ids: string[] }
-  | { type: "ProposalCard"; ids: string[] };
+  | { type: "ProposalCard"; ids: string[] }
+  | { type: "SourceCard"; sources: { url: string; title: string; tax_year: number | null }[] };
+
+export type TaxItem = { text: string; url: string; tax_year: number | null; source: string };
+export type TaxPage = { note: string; scope: string; sections: { title: string; items: TaxItem[] }[] };
+export type RiskCheck = { id: string; name: string; status: "ok" | "flag" | "unknown"; reason: string; rule: string };
+export type ScamCheck = { warning_signs: string[]; summary: string; advice: string };
 
 export type ChatMessage = { id: string; role: "user" | "assistant"; content: string; cards: CoachCard[]; created_at: string };
 
@@ -103,7 +109,7 @@ export type Memory = { id: string; key: string; value: string; updated_at: strin
 
 export type BillSuggestion = {
   id: string;
-  source: "calendar" | "repeat";
+  source: "calendar" | "repeat" | "coach";
   name: string;
   amount_minor: number | null;
   currency: string | null;

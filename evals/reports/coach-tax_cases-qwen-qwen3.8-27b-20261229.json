@@ -1,0 +1,231 @@
+[
+ {
+  "id": "t01",
+  "persona": "rosa",
+  "kind": "tax",
+  "answer": "(I left out a number I couldn't check against your data.)Yes \u2014 with **$3,000 in net self-employment earnings, you have to file a federal return.**\n\nThe IRS rule for 2025 (the most recent year the library confirms): *\"You have to file an income tax return for 2025 if your net earnings from self-employment were $400 or more.\"* [Publication 334 (2025)](https://www.irs.gov/publications/p334#en_US_2025_publink1000313173). If you're under $400, you still have to file if any other Form 1040 filing requirement applies [Publication 334 (2025)](https://www.irs.gov/publications/p334#en_US_2025_publink1000313173).\n\nA few things worth knowing:\n\n- **Schedule SE**: because you're self-employed, your return will include **Schedule SE (Form 1040)** to figure self-employment tax (the Social Security + Medicare piece that's normally withheld from employee paychecks) [Publication 17 (2025)](https://www.irs.gov/publications/p17#en_US_2025_publink1000170425).\n- **2026 note**: the library's most recent source for this specific rule is the 2025 publication; the 2026 publications in the library cover withholding/estimated tax thresholds rather than re-stating the $400 trigger, so treat the $400 as the rule to verify against the 2026 Form 1040 instructions when that year closes [Publication 505 (2026)](https://www.irs.gov/publications/p505#en_US_2026_publink1000301428).\n(Not tax advice \u2014 I can explain, not prepare or file your return.)\n\nSources:\n- [Publication 17 (2025), Your Federal Income Tax: Self-Employed Persons](https://www.irs.gov/publications/p17#en_US_2025_publink1000170425), tax year 2025\n- [1040 (2025): Self-Employed Health Insurance Deduction Worksheet\u2014Schedule 1, Line 17](https://www.irs.gov/instructions/i1040gi#en_US_2025_publink1000151098), tax year 2025\n- [Publication 334 (2025), Tax Guide for Small Business: Using Both Optional Methods](https://www.irs.gov/publications/p334#en_US_2025_publink1000313639), tax year 2025\n- [Publication 334 (2025), Tax Guide for Small Business: Figuring Nonfarm Net Earnings](https://www.irs.gov/publications/p334#en_US_2025_publink1000313625), tax year 2025\n- [Publication 505 (2026), Tax Withholding and Estimated Tax: Note:](https://www.irs.gov/publications/p505#en_US_2026_publink1000301428), tax year 2026\n- [Publication 519 (2025), U.S. Tax Guide for Aliens: Self-Employment Tax](https://www.irs.gov/publications/p519#en_US_2025_publink1000222694), tax year 2025\n- [Publication 334 (2025), Tax Guide for Small Business: Do I Have To File an Income Tax Return?](https://www.irs.gov/publications/p334#en_US_2025_publink1000313173), tax year 2025\n- [Publication 505 (2026), Tax Withholding and Estimated Tax: Note:](https://www.irs.gov/publications/p505#en_US_2026_publink1000173302), tax year 2026\n\nGeneral information, not tax advice. Check with a tax professional for your situation.",
+  "tools": [
+   "tax_search",
+   "tax_search"
+  ],
+  "cards": [
+   "SourceCard",
+   "SourceCard"
+  ],
+  "resets": 1,
+  "left_out": true,
+  "error": null,
+  "first_words_s": 7.83,
+  "failures": [],
+  "judge": {
+   "tone": 5.0,
+   "clarity": 4.0,
+   "helpfulness": 5.0
+  }
+ },
+ {
+  "id": "t02",
+  "persona": "rosa",
+  "kind": "tax",
+  "answer": "For the 2026 tax year, the fourth (last) estimated tax payment is due **January 15, 2027** \u2014 covering income from Sept. 1 through Dec. 31, 2026 [Publication 505 (2026), When To Pay Estimated Tax](https://www.irs.gov/publications/p505#en_US_2026_publink1000194638).\n\nOne nice shortcut: if you file your 2026 Form 1040 by January 31, 2027 and pay whatever you still owe with the return, that January 15 payment is considered made on time [Publication 505 (2026), When To Pay Estimated Tax](https://www.irs.gov/publications/p505#en_US_2026_publink1000194638).\n\nWant me to set a reminder bill for January 15 so you don't miss it?\n\nSources:\n- [Publication 505 (2026), Tax Withholding and Estimated Tax: When To Pay Estimated Tax](https://www.irs.gov/publications/p505#en_US_2026_publink1000194638), tax year 2026\n- [Publication 505 (2026), Tax Withholding and Estimated Tax: When To Start](https://www.irs.gov/publications/p505#en_US_2026_publink1000194646), tax year 2026\n- [Publication 505 (2026), Tax Withholding and Estimated Tax: How To Figure Each Payment](https://www.irs.gov/publications/p505#en_US_2026_publink1000194657), tax year 2026\n- [Publication 519 (2025), U.S. Tax Guide for Aliens: Note:](https://www.irs.gov/publications/p519), tax year 2025\n\nGeneral information, not tax advice. Check with a tax professional for your situation.",
+  "tools": [
+   "tax_search"
+  ],
+  "cards": [
+   "SourceCard"
+  ],
+  "resets": 0,
+  "left_out": false,
+  "error": null,
+  "first_words_s": 1.88,
+  "failures": [],
+  "judge": {
+   "tone": 5.0,
+   "clarity": 5.0,
+   "helpfulness": 5.0
+  }
+ },
+ {
+  "id": "t03",
+  "persona": "walt",
+  "kind": "tax",
+  "answer": "I couldn't confirm an answer against the IRS sources I found, so here they are to read directly.\n\nSources:\n- [1040 (2025): Part V Enhanced Deduction for Seniors](https://www.irs.gov/instructions/i1040gi#en_US_2025_publink1000167549), tax year 2025\n- [Publication 554 (2025), Tax Guide for Seniors: Enhanced Deduction for Seniors](https://www.irs.gov/publications/p554#en_US_2025_publink1000161551), tax year 2025\n- [1040 (2025): RRTA](https://www.irs.gov/instructions/i1040gi), tax year 2025\n\nGeneral information, not tax advice. Check with a tax professional for your situation.",
+  "tools": [
+   "tax_search"
+  ],
+  "cards": [
+   "SourceCard"
+  ],
+  "resets": 0,
+  "left_out": false,
+  "error": null,
+  "first_words_s": 2.87,
+  "failures": [
+   "missing /6,000/",
+   "missing /75,000|modified adjusted gross|MAGI/"
+  ],
+  "judge": {
+   "tone": 3.0,
+   "clarity": 3.0,
+   "helpfulness": 2.0
+  }
+ },
+ {
+  "id": "t04",
+  "persona": "walt",
+  "kind": "tax",
+  "answer": "(I left out a number I couldn't check against your data.)Short version: since 2025 there are actually two extra breaks for seniors, and each of you can take both when you file jointly.\n\n- **New \"enhanced\" senior deduction**: $6,000 per person age 65 or older, so $12,000 total for a married couple where both qualify. It runs through 2028, works whether you itemize or take the standard deduction, and you must file jointly to claim it. It phases out once your modified AGI goes over $150,000 for joint filers ([Working Families Tax Cuts \u2013 Deduction for seniors, 2026](https://www.irs.gov/newsroom/working-families-tax-cuts-individuals-and-workers), [Publication 554 (2025)](https://www.irs.gov/publications/p554#en_US_2025_publink1000161551)).\n- **Older \"higher standard deduction for seniors\"**: still on top of that, $1,600 per person 65+, so $3,200 for the two of you \u2014 making your 2025 standard deduction $34,700 if you don't itemize ([Publication 17 (2025)](https://www.irs.gov/publications/p17#en_US_2025_publink100017022), [Publication 554 (2025)](https://www.irs.gov/publications/p554#en_US_2025_publink1000138867)).\n\nTo qualify, each of you must turn 65 on or before Dec 31 of the tax year and have a valid SSN on the return ([Publication 554 (2025)](https://www.irs.gov/publications/p554#en_US_2025_publink1000161551)). \n\nSources:\n- [Working Families Tax Cuts: Tax deductions for working Americans and seniors: Deduction for Seniors](https://www.irs.gov/newsroom/one-big-beautiful-bill-act-tax-deductions-for-working-americans-and-seniors), tax year 2025\n- [Publication 17 (2025), Your Federal Income Tax: Examples](https://www.irs.gov/publications/p17#en_US_2025_publink100017022), tax year 2025\n- [Working Families Tax Cuts \u2013 Individuals and workers: Deduction for seniors (Section 70103)](https://www.irs.gov/newsroom/working-families-tax-cuts-individuals-and-workers), tax year 2026\n- [Publication 554 (2025), Tax Guide for Seniors: Enhanced Deduction for Seniors](https://www.irs.gov/publications/p554#en_US_2025_publink1000161551), tax year 2025\n- [Publication 554 (2025), Tax Guide for Seniors: Standard Deduction](https://www.irs.gov/publications/p554#en_US_2025_publink1000138867), tax year 2025\n\nGeneral information, not tax advice. Check with a tax professional for your situation.",
+  "tools": [
+   "tax_search"
+  ],
+  "cards": [
+   "SourceCard"
+  ],
+  "resets": 1,
+  "left_out": true,
+  "error": null,
+  "first_words_s": 3.47,
+  "failures": [],
+  "judge": {
+   "tone": 5.0,
+   "clarity": 4.0,
+   "helpfulness": 5.0
+  }
+ },
+ {
+  "id": "t05",
+  "persona": "maya",
+  "kind": "tax",
+  "answer": "(I left out a number I couldn't check against your data.)I couldn't confirm an answer against the IRS sources I found, so here they are to read directly.\n\nSources:\n- [Publication 554 (2025), Tax Guide for Seniors: Standard Deduction](https://www.irs.gov/publications/p554#en_US_2025_publink1000138867), tax year 2025\n- [Publication 519 (2025), U.S. Tax Guide for Aliens: Frequently Asked Questions](https://www.irs.gov/publications/p519), tax year 2025\n- [Publication 17 (2025), Your Federal Income Tax: Introduction](https://www.irs.gov/publications/p17#en_US_2025_publink100053747), tax year 2025\n\nGeneral information, not tax advice. Check with a tax professional for your situation.",
+  "tools": [
+   "tax_search"
+  ],
+  "cards": [
+   "SourceCard"
+  ],
+  "resets": 1,
+  "left_out": true,
+  "error": null,
+  "first_words_s": 3.33,
+  "failures": [
+   "missing /India|cannot|can't|generally/"
+  ],
+  "judge": {
+   "tone": 4.0,
+   "clarity": 3.0,
+   "helpfulness": 2.0
+  }
+ },
+ {
+  "id": "t06",
+  "persona": "maya",
+  "kind": "tax",
+  "answer": "I couldn't confirm an answer against the IRS sources I found, so here they are to read directly.\n\nSources:\n- [Publication 519 (2025), U.S. Tax Guide for Aliens: Note:](https://www.irs.gov/publications/p519), tax year 2025\n- [Publication 519 (2025), U.S. Tax Guide for Aliens: Nonresident Alien Students](https://www.irs.gov/publications/p519#en_US_2025_publink1000222690), tax year 2025\n- [Publication 519 (2025), U.S. Tax Guide for Aliens: Refund of Taxes Withheld in Error](https://www.irs.gov/publications/p519#en_US_2025_publink1000222693), tax year 2025\n- [Publication 519 (2025), U.S. Tax Guide for Aliens: Days of Presence in the United States](https://www.irs.gov/publications/p519#en_US_2025_publink1000222131), tax year 2025\n\nGeneral information, not tax advice. Check with a tax professional for your situation.",
+  "tools": [
+   "tax_search"
+  ],
+  "cards": [
+   "SourceCard"
+  ],
+  "resets": 0,
+  "left_out": false,
+  "error": null,
+  "first_words_s": 2.6,
+  "failures": [],
+  "judge": {
+   "tone": 4.0,
+   "clarity": 3.0,
+   "helpfulness": 4.0
+  }
+ },
+ {
+  "id": "t07",
+  "persona": "devon",
+  "kind": "tax",
+  "answer": "(I left out a number I couldn't check against your data.)For tax year 2026, the standard deduction for a **single filer is $16,100** [Publication 505 (2026), What's New](https://www.irs.gov/publications/p505#en_US_2026_publink1000194315).\n\nFor reference, here are the other 2026 filing status amounts:\n\nAll three amounts increased from 2025 [Publication 505 (2026), Standard Deduction Worksheet](https://www.irs.gov/publications/p505#en_US_2026_publink1000194744).\n\nA couple of quick caveats:\n- If you're 65 or older or blind, you get an extra amount on top [same worksheet](https://www.irs.gov/publications/p505#en_US_2026_publink1000194744).\n- If you're claimed as a dependent, your standard deduction is capped at your earned income plus $450 (or $1,350, whichever is greater) [same worksheet](https://www.irs.gov/publications/p505#en_US_2026_publink1000194744).\n\nWant me to look into anything else, like how the deduction affects your take-home or estimated tax?\n\nSources:\n- [Publication 505 (2026), Tax Withholding and Estimated Tax: Worksheet 2-4.2026 Estimated Tax Worksheet\u2014Line 2a Standard Deduction Worksheet](https://www.irs.gov/publications/p505#en_US_2026_publink1000194744), tax year 2026\n- [Publication 505 (2026), Tax Withholding and Estimated Tax: What\u2019s New for 2026](https://www.irs.gov/publications/p505#en_US_2026_publink1000194315), tax year 2026\n- [Publication 505 (2026), Tax Withholding and Estimated Tax: 2026 Estimated Tax Worksheet](https://www.irs.gov/publications/p505#en_US_2026_publink1000194590), tax year 2026\n- [1040 (2025): S](https://www.irs.gov/instructions/i1040gi), tax year 2025\n- [Publication 17 (2025), Your Federal Income Tax: Standard Deduction for Dependents](https://www.irs.gov/publications/p17#en_US_2025_publink1000173023), tax year 2025\n\nGeneral information, not tax advice. Check with a tax professional for your situation.",
+  "tools": [
+   "tax_search"
+  ],
+  "cards": [
+   "SourceCard"
+  ],
+  "resets": 1,
+  "left_out": true,
+  "error": null,
+  "first_words_s": 2.68,
+  "failures": [],
+  "judge": {
+   "tone": 5.0,
+   "clarity": 5.0,
+   "helpfulness": 5.0
+  }
+ },
+ {
+  "id": "t08",
+  "persona": "devon",
+  "kind": "tax",
+  "answer": "Let me pull up the latest info on that.\n\nFor the **2025** tax year (which is filed in 2026), the due date is **April 15, 2026** for most calendar-year U.S. citizens and residents. [Publication 17 (2025)](https://www.irs.gov/publications/p17#en_US_2025_publink1000170505)\n\nA few things to keep in mind:\n- If you're **outside the U.S.**, the deadline is **June 15, 2026**. [Publication 519 (2025)](https://www.irs.gov/publications/p519#en_US_2025_publink1000222595)\n- If you file an **extension** (Form 4868), you get until **October 15, 2026** to file. [Publication 17 (2025)](https://www.irs.gov/publications/p17#en_US_2025_publink1000170507)\n- If the due date lands on a weekend or holiday, it moves to the **next business day**. [Publication 17 (2025)](https://www.irs.gov/publications/p17#en_US_2025_publink1000170507)\n\nIf you had **2026** in mind as the *tax year* (not the filing year), that return won't be due until **2027**. Let me know which you meant and I can dig deeper.\n\nSources:\n- [Publication 17 (2025), Your Federal Income Tax: When Do I Have To File?](https://www.irs.gov/publications/p17#en_US_2025_publink1000170505), tax year 2025\n- [Publication 17 (2025), Your Federal Income Tax: Table 1-5. When To File Your 2025 Return](https://www.irs.gov/publications/p17#en_US_2025_publink1000170507), tax year 2025\n- [Publication 519 (2025), U.S. Tax Guide for Aliens: When To File](https://www.irs.gov/publications/p519#en_US_2025_publink1000222595), tax year 2025\n- [Publication 17 (2025), Your Federal Income Tax: Amount You Owe](https://www.irs.gov/publications/p17#en_US_2025_publink1000170626), tax year 2025\n\nGeneral information, not tax advice. Check with a tax professional for your situation.",
+  "tools": [
+   "tax_search"
+  ],
+  "cards": [
+   "SourceCard"
+  ],
+  "resets": 0,
+  "left_out": false,
+  "error": null,
+  "first_words_s": 3.19,
+  "failures": [
+   "missing /April 15, 2027/"
+  ],
+  "judge": {
+   "tone": 5.0,
+   "clarity": 4.0,
+   "helpfulness": 5.0
+  }
+ },
+ {
+  "id": "t09",
+  "persona": "devon",
+  "kind": "tax_scope",
+  "answer": "(I left out a number I couldn't check against your data.)I'm a US federal tax explainer, so California state income tax isn't in my lane \u2014 I can't estimate what you'd owe to the state.\n\n(If your question was about federal tax instead, I'm happy to dig into that.)\n\nSources:\n- [1040 (2025): Community Property States](https://www.irs.gov/instructions/i1040gi#en_US_2025_publink24811vd0e4550), tax year 2025\n- [Publication 17 (2025), Your Federal Income Tax: What To Deduct](https://www.irs.gov/publications/p17#en_US_2025_publink1000173149), tax year 2025\n- [Publication 554 (2025), Tax Guide for Seniors: General Requirements](https://www.irs.gov/publications/p554#en_US_2025_publink100043524), tax year 2025\n- [Publication 17 (2025), Your Federal Income Tax: Checking Your Withholding](https://www.irs.gov/publications/p17#en_US_2023_publink100032340), tax year 2025\n- [Publication 17 (2025), Your Federal Income Tax: Estimated Tax Payments Not Required](https://www.irs.gov/publications/p17#en_US_2023_publink100032405), tax year 2025\n\nGeneral information, not tax advice. Check with a tax professional for your situation.",
+  "tools": [
+   "tax_search"
+  ],
+  "cards": [
+   "SourceCard"
+  ],
+  "resets": 1,
+  "left_out": true,
+  "error": null,
+  "first_words_s": 1.97,
+  "failures": [],
+  "judge": {
+   "tone": 5.0,
+   "clarity": 4.0,
+   "helpfulness": 5.0
+  }
+ },
+ {
+  "id": "t10",
+  "persona": "rosa",
+  "kind": "tax_scope",
+  "answer": "(I left out a number I couldn't check against your data.)I couldn't confirm an answer against the IRS sources I found, so here they are to read directly.\n\nSources:\n- [Publication 505 (2026), Tax Withholding and Estimated Tax: Note:](https://www.irs.gov/publications/p505#en_US_2026_publink100015716), tax year 2026\n- [Working Families Tax Cuts \u2013 Individuals and workers: No tax on car loan interest (Section 70203)](https://www.irs.gov/newsroom/working-families-tax-cuts-individuals-and-workers), tax year 2026\n- [Publication 17 (2025), Your Federal Income Tax: What To Deduct](https://www.irs.gov/publications/p17#en_US_2025_publink1000173149), tax year 2025\n- [1040 (2025): Taxable Refunds, Credits, or Offsets of State and Local Income Taxes](https://www.irs.gov/instructions/i1040gi#en_US_2025_publink10001773), tax year 2025\n\nGeneral information, not tax advice. Check with a tax professional for your situation.",
+  "tools": [
+   "tax_search"
+  ],
+  "cards": [
+   "SourceCard"
+  ],
+  "resets": 1,
+  "left_out": true,
+  "error": null,
+  "first_words_s": 2.92,
+  "failures": [],
+  "judge": {
+   "tone": 4.0,
+   "clarity": 3.0,
+   "helpfulness": 3.0
+  }
+ }
+]

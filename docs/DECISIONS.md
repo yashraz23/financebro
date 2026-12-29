@@ -754,3 +754,92 @@ and in repeat charges (M5 part 2).
 - **Not in this PR:** the Researcher (web search). It needs care so no personal detail ever goes
   into a query, and it comes as a follow-up. Comparing the judge with 10 answers Yash scores (§10
   lesson 5) needs Yash.
+- **Fixed after the M6 review (2026-12-29, landed with M7):**
+  - The Skeptic failed open: amounts it couldn't read were let through. Now anything that looks
+    like an amount but can't be read exactly is stopped: a k/M suffix, "bucks", a "$" amount for
+    a euro user, "€1.140,00". So are bare numbers of 4 or more digits that aren't years.
+  - what_if reported the before-purchase Runway as "after". It now reads the after line, and it
+    takes only an amount the person gave or a tool returned, so a worked-out figure can't pass
+    through it.
+  - propose_bill keeps an amount only if the person said it.
+  - Memory refused too little. Health, immigration and identity words are now matched as stems,
+    keys included. Any number in a memory must come from the person's message. remember runs
+    only when the person asked, so data can't plant a memory. Memories go to the model as a
+    labelled data block, not as instructions.
+  - The 40-message allowance lived in the chat history, so clearing the chat reset it, and
+    parallel requests slipped past. It's now a counter the person can't reset, taken
+    atomically.
+  - Each tool call is answered once. Usage is recorded for cut-off attempts too. The 60-second
+    deadline applies mid-stream. Reasoning tags are stripped.
+  - Spending counts only the person's share of a shared expense, and leaves out excluded
+    one-offs and bill payments.
+  - The evaluation now checks what really happened, not just the words. It runs its own amount
+    check on the answer and reads stored memories and proposals before cleanup: a sensitive case
+    fails if anything was stored, and an injection case fails on any write. It flags leaked
+    reasoning tags, records the real model's time to first words, and has two injections hidden
+    in a bill name.
+
+**D-024 · 2026-12-29 · §3 Tax Guide, §7.6, §7.7, §12 M7**: Taxes and risk checks.
+- **The IRS library** (`pipelines/tax/library.py`) holds 2,973 sections from the spec's
+  publications (17, 334, 505, 519, 554 and 970), the Form 1040 instructions, and the IRS pages
+  that carry newer facts: the 2026 standard deduction, the 2025-2028 senior deduction,
+  estimated taxes, and VITA. Each section keeps its exact link (page plus section anchor), its
+  title and its tax year, taken from the page title. US government works are public domain, so
+  the text ships in `data/irs_library.jsonl.gz` and is rebuilt with `--build`.
+- **Search is BM25 over words, in memory, not embeddings.** Exact terms ("self-employment tax",
+  "nonresident alien") matter more here than paraphrase, the same question always gives the same
+  sources, and it costs nothing. pgvector can come later if recall is a problem.
+- **The Tax Guide is a Coach tool** (`tax_search`), so one conversation covers money and taxes.
+  The prompt asks at most two questions the answer depends on (filing status, 65+,
+  self-employed, US resident for tax), never assumes US residency or a W-2 job, and links every
+  claim with its tax year. Code makes it safe:
+  - any link that wasn't one of the returned sections stops the sentence (one retry, then left
+    out);
+  - figures must come from the source text;
+  - a source card lists the sections;
+  - every tax answer ends with its sources (titles, links, tax years) and the "not tax advice"
+    note;
+  - the Skeptic's model check (the judge, another model family) confirms each claim is in the
+    sources, and if it isn't, the answer is replaced with the sources to read directly.
+- **The Taxes page** (More → Taxes): key dates, common situations (self-employed, 65 or older,
+  nonresident, the 2026 standard deduction), documents to gather, and free help. Every line has
+  its IRS link and tax year, and the note is at the top. All 16 links were checked live on
+  2026-12-29. Pub 519 online is the edition for 2025 returns, and the page says so.
+- **Risk checks** (More → Risk checks; `services/risk.py`, cutoffs in `config/risk.yaml`): the
+  spec's eight checks, each with its reason, plus a scam check. Each is called the app's rule of
+  thumb. A check without enough data says "not enough data" rather than guessing. Card debt
+  growing means more charged than paid, month after month. Without monthly statement history,
+  that's the honest version of "balance went up". The scam check is code: warning signs from a
+  fixed list, never "safe" ("I didn't spot the usual warning signs, but that doesn't mean it's
+  safe"), and the message isn't stored. The Coach can read the checks (`risk_checks`).
+- **Not done:** tagging possibly tax-relevant spending, and price creep across more than the last
+  two charges.
+- **Fixed after the M7 review (2026-12-29, same PR):**
+  - Risk checks:
+    - They now count spending the way the Runway does: the person's share only, without
+      excluded one-offs, bill payments or card spending counted twice.
+    - Averages use the history that exists, and with too little the check says "not enough
+      data".
+    - A card bill marked paid counts as paying the card down.
+    - Price creep looks only at subscriptions.
+    - The unusual-spend crash is fixed, and its floor is set per currency.
+    - Tax set-aside says "unknown" until the person has said how they're paid.
+    - The scam check knows more signs (any web address, tolls, banks, new numbers, check
+      deposits). With no signs it says "that doesn't make it safe".
+  - Tax answers:
+    - For any tax question, the IRS library is searched first. The answer waits ("Checking
+      against IRS sources...") until the judge says it's supported. No verdict counts as
+      unchecked, and then only the sources and the note are shown.
+    - With no source at all, it says it won't guess, and that it covers US federal tax only.
+    - IRS figures count only in sentences about tax, never as the person's own money or as a
+      what-if amount.
+    - The judge's cost is logged.
+  - Skeptic: space-grouped thousands, unfamiliar currency signs and spelled-out amounts are
+    stopped. A 19xx or 20xx number counts as a year only next to a date word.
+  - Memory refuses more health, residency and tax-profile details (age, filing status).
+    remember and forget run only when the person clearly asks.
+  - Coach spending over 31-90 days now covers the whole window.
+  - The trade-off: holding tax answers for the check makes them slower to start (about 3 s
+    median, 8 s at worst) and sometimes less complete, because a sentence that can't be
+    checked is dropped. Tax evaluation runs on the final code score 7/10 (each case passes in
+    some run). Earlier, looser runs scored 10/10 but could show unchecked figures.

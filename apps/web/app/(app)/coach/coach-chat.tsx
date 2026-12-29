@@ -6,7 +6,22 @@ import { runAction } from "@/lib/run-action";
 import { clearChat } from "./actions";
 import { CardView } from "./cards";
 
-type Shown = { id: string; role: "user" | "assistant"; content: string; cards: CoachCard[] };
+type Shown = { id: string; role: "user" | "assistant"; content: string; cards: CoachCard[]; status?: string };
+
+// Answers are plain text; only links to irs.gov (the Tax Guide's sources) become links.
+const LINK = /\[([^\]]{1,200})\]\((https:\/\/www\.irs\.gov\/[^)\s]{1,500})\)/g;
+
+function Linked({ text }: { text: string }) {
+  const parts: React.ReactNode[] = [];
+  let last = 0;
+  for (const m of text.matchAll(LINK)) {
+    parts.push(text.slice(last, m.index));
+    parts.push(<a key={m.index} href={m[2]} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">{m[1]}</a>);
+    last = (m.index ?? 0) + m[0].length;
+  }
+  parts.push(text.slice(last));
+  return <>{parts}</>;
+}
 
 const STARTERS = ["How am I doing this month?", "Can I afford a $400 flight next week?", "What did I spend in the last 30 days?"];
 
@@ -49,7 +64,8 @@ export function CoachChat({ initial }: { initial: ChatMessage[] }) {
           const data = /^data: (.*)$/m.exec(block)?.[1];
           if (!event || data === undefined) continue;
           const payload = JSON.parse(data);
-          if (event === "token") update(replyId, (m) => ({ ...m, content: m.content + payload.text }));
+          if (event === "token") update(replyId, (m) => ({ ...m, content: m.content + payload.text, status: undefined }));
+          else if (event === "status") update(replyId, (m) => ({ ...m, status: payload.text }));
           else if (event === "reset") update(replyId, (m) => ({ ...m, content: "" }));
           else if (event === "card") update(replyId, (m) => ({ ...m, cards: [...m.cards, payload.card] }));
           else if (event === "error") setError(payload.message);
@@ -85,7 +101,7 @@ export function CoachChat({ initial }: { initial: ChatMessage[] }) {
             <li key={m.id} className={`flex flex-col gap-2 ${m.role === "user" ? "items-end" : "items-start"}`}>
               <p className={`max-w-[90%] whitespace-pre-wrap rounded-md px-4 py-2 ${m.role === "user" ? "bg-sign-yellow text-asphalt" : "bg-card"}`}>
                 <span className="sr-only">{m.role === "user" ? "You: " : "Coach: "}</span>
-                {m.content || (busy && m.role === "assistant" ? "Looking at your numbers..." : "")}
+                {m.content ? <Linked text={m.content} /> : busy && m.role === "assistant" ? (m.status ?? "Looking at your numbers...") : ""}
               </p>
               {m.cards.map((c, i) => <div key={i} className="w-full max-w-[90%]"><CardView card={c} /></div>)}
             </li>

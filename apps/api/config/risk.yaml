@@ -1,0 +1,11 @@
+# Risk checks (SPEC §7.7; DECISIONS D-024). Starting points, not financial standards: the app
+# calls each one its "rule of thumb". Change a number here and every check and message follows.
+emergency_cushion_months: 1      # savings / average monthly spending and bills
+housing_share: 0.40              # rent or mortgage / average monthly income (last 3 months)
+card_growth_months: 3            # a card: more charged than paid this many months in a row
+double_charge_hours: 24          # same merchant and amount within this many hours
+unusual_spend_ratio: 2.0         # a category's last 7 days vs its weekly average (8 weeks before)
+# ...and at least this much more, in minor units, per currency (others: no floor, and it says so)
+unusual_spend_min_minor: { USD: 5000, EUR: 5000, GBP: 4000, CAD: 7000, AUD: 7500, INR: 400000 }
+lookback_days: 90
+min_history_days: 30             # less history than this: "not enough data", never a guess

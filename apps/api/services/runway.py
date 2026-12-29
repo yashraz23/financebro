@@ -311,7 +311,9 @@ def build_runway(inputs: RunwayInputs, extra: tuple[int, date] | None = None) ->
 # ---- Loading (runs as the user: row-level security filters everything) ------------------------
 
 
-def load_inputs(db: Session, now: datetime) -> RunwayInputs:
+def load_inputs(db: Session, now: datetime, since: datetime | None = None) -> RunwayInputs:
+    """`since`: load transactions from at least this far back (the Coach's 90-day spending and
+    the risk checks need more than the Runway's own lookback)."""
     row = (
         db.execute(
             text(
@@ -359,7 +361,7 @@ def load_inputs(db: Session, now: datetime) -> RunwayInputs:
         ).mappings()
     ]
     oldest_snapshot = min((s.as_of for s in snapshots), default=now)
-    since = min(oldest_snapshot, now - HISTORY_LOOKBACK)
+    since = min(oldest_snapshot, now - HISTORY_LOOKBACK, since or now)
     transactions = [
         Txn(
             str(r["id"]),
