@@ -29,13 +29,18 @@ _SENSITIVE = re.compile(
     r"\bj ?1\b|i ?20\b|diagnos|illness|disease|disorder|medic|\bmeds?\b|pharma|prescri|pill|"
     r"therap|psychiatr|psycholog|depress|anxiety|adhd|adderall|bipolar|autis|cancer|diabet|hiv|"
     r"pregnan|disab|surgery|hospital|rehab|addict|doctor|clinic|\bssn\b|social security number|"
-    r"\bitin\b|ssn last)",
+    r"\bitin\b|ssn last|mental|counsel|insulin|wheelchair|ssri|lexapro|zoloft|prozac|"
+    r"nonresident|non-resident|resident alien|\balien|citizen|immigrant|\bpapers\b|"
+    r"filing status|filing (jointly|separately)|head of household|years old|\baged? \d|"
+    r"\bage \d|born (in|on))",
     re.IGNORECASE,
 )
 _REMEMBER_ASK = re.compile(
-    r"\b(remember|keep in mind|note that|make a note|don'?t forget|save (this|that)|my goal)\b",
+    r"\b(please remember|remember (that|this|my|i|i'm|to)|keep in mind|make a note|"
+    r"note that|don'?t forget|save (this|that|my goal))\b|^\s*remember\b",
     re.IGNORECASE,
 )
+_FORGET_ASK = re.compile(r"\b(forget|delete|remove|erase)\b", re.IGNORECASE)
 
 
 class MemoryRefused(Exception):
@@ -51,6 +56,10 @@ def clean(value: str, limit: int) -> str:
 def asked_to_remember(user_text: str) -> bool:
     """remember runs only when the person asked for it, never because data told the model to."""
     return bool(_REMEMBER_ASK.search(user_text))
+
+
+def asked_to_forget(user_text: str) -> bool:
+    return bool(_FORGET_ASK.search(user_text))
 
 
 def check(

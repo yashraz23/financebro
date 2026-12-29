@@ -191,8 +191,8 @@ def get_spending(turn: Turn, args: dict[str, Any]) -> dict[str, Any]:
     days = args.get("days")
     if not isinstance(days, int) or not 1 <= days <= 90:
         raise ToolError("days must be 1 to 90")
-    inputs = load_inputs(turn.db, turn.now)
     since = turn.now - timedelta(days=days)
+    inputs = load_inputs(turn.db, turn.now, since)
     accounts = {a.id: a for a in inputs.accounts}
     categories = {
         str(r.id): (r.category or "other")
@@ -331,6 +331,8 @@ def remember(turn: Turn, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def forget(turn: Turn, args: dict[str, Any]) -> dict[str, Any]:
+    if not memory.asked_to_forget(turn.user_text):
+        raise ToolError("only forget things when the person asks you to")
     key = str(args.get("key") or "")
     removed = turn.db.execute(
         text("delete from public.memories where key = :k returning id"), {"k": key}

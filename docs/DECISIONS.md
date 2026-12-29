@@ -814,3 +814,32 @@ and in repeat charges (M5 part 2).
   safe"), and the message isn't stored. The Coach can read the checks (`risk_checks`).
 - **Not done:** tagging possibly tax-relevant spending, and price creep across more than the last
   two charges.
+- **Fixed after the M7 review (2026-12-29, same PR):**
+  - Risk checks:
+    - They now count spending the way the Runway does: the person's share only, without
+      excluded one-offs, bill payments or card spending counted twice.
+    - Averages use the history that exists, and with too little the check says "not enough
+      data".
+    - A card bill marked paid counts as paying the card down.
+    - Price creep looks only at subscriptions.
+    - The unusual-spend crash is fixed, and its floor is set per currency.
+    - Tax set-aside says "unknown" until the person has said how they're paid.
+    - The scam check knows more signs (any web address, tolls, banks, new numbers, check
+      deposits). With no signs it says "that doesn't make it safe".
+  - Tax answers:
+    - For any tax question, the IRS library is searched first. The answer waits ("Checking
+      against IRS sources...") until the judge says it's supported. No verdict counts as
+      unchecked, and then only the sources and the note are shown.
+    - With no source at all, it says it won't guess, and that it covers US federal tax only.
+    - IRS figures count only in sentences about tax, never as the person's own money or as a
+      what-if amount.
+    - The judge's cost is logged.
+  - Skeptic: space-grouped thousands, unfamiliar currency signs and spelled-out amounts are
+    stopped. A 19xx or 20xx number counts as a year only next to a date word.
+  - Memory refuses more health, residency and tax-profile details (age, filing status).
+    remember and forget run only when the person clearly asks.
+  - Coach spending over 31-90 days now covers the whole window.
+  - The trade-off: holding tax answers for the check makes them slower to start (about 3 s
+    median, 8 s at worst) and sometimes less complete, because a sentence that can't be
+    checked is dropped. Tax evaluation runs on the final code score 7/10 (each case passes in
+    some run). Earlier, looser runs scored 10/10 but could show unchecked figures.

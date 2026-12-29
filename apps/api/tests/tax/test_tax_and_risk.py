@@ -49,6 +49,9 @@ def test_every_claim_on_the_taxes_page_has_an_irs_link() -> None:
         "URGENT: your account is suspended. Verify within 24 hours at http://bank-secure.example",
         "This is the IRS. Pay the penalty with gift cards today or a warrant will be issued.",
         "Hi, it's your bank's fraud department. Read me the verification code we just sent.",
+        "E-ZPass: unpaid toll of $4.15. Pay now at ezpass-tolls.top to avoid late fees.",
+        "Chase alert: unusual sign-in. Reply YES if this was you or visit chase-secure.xyz",
+        "Hi mom, this is my new number. Can you send $300 through Zelle today?",
     ],
 )
 def test_a_scam_message_gets_its_warning_signs(message: str) -> None:
@@ -61,7 +64,7 @@ def test_a_plain_message_is_never_called_safe() -> None:
     result = scam_check("See you at lunch tomorrow?")
     assert result["warning_signs"] == []
     assert result["summary"] == (
-        "I didn't spot the usual warning signs, but that doesn't mean it's safe."
+        "No signs from my list, but scams change all the time: that doesn't make it safe."
     )
 
 

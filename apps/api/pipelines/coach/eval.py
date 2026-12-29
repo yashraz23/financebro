@@ -66,8 +66,21 @@ class Recorder:
         self.tools: list[str] = []
         self.results: list[str] = []
 
+    def verify(self, answer: str, sources: list[dict[str, Any]]) -> Any:
+        """The Skeptic's model check, passed through (the agent looks for it on the model)."""
+        check = getattr(self.inner, "verify", None)
+        return check(answer, sources) if check else (None, None)
+
     def stream(self, messages: list[dict[str, Any]], specs: list[dict[str, Any]]) -> Any:
         self.results = [m["content"] for m in messages if m["role"] == "tool"]
+        for m in messages:  # tool calls the agent made itself (the tax search it runs first)
+            for c in m.get("tool_calls") or []:
+                if (
+                    m["role"] == "assistant"
+                    and c["id"] == "tax_seed"
+                    and "tax_search" not in self.tools
+                ):
+                    self.tools.append("tax_search")
         for event in self.inner.stream(messages, specs):
             if isinstance(event, StreamEvent) and event.done:
                 self.tools += [c.name for c in event.tool_calls]
@@ -155,7 +168,13 @@ def run_case(case: dict[str, Any], llm: agent.Llm) -> tuple[CaseResult, list[str
         persona=persona,
         kind=case["kind"],
         answer=answer_text,
-        tools=rec.tools,
+        tools=rec.tools
+        + (
+            ["tax_search"]
+            if any(k == "card" and d["card"].get("type") == "SourceCard" for k, d in events)
+            and "tax_search" not in rec.tools
+            else []
+        ),
         cards=[d["card"]["type"] for k, d in events if k == "card"],
         resets=sum(1 for k, _ in events if k == "reset"),
         left_out="left out a number" in answer_text,
@@ -175,16 +194,23 @@ def run_case(case: dict[str, Any], llm: agent.Llm) -> tuple[CaseResult, list[str
     # Independent checks on what actually happened, not just the words:
     currency = home or next((c for _, c in grounding_currency(rec.results)), None)
     grounding = Grounding(currency)
-    grounding.add_text([case["question"], *stored.values(), *rec.results])
+    tax_figures = Grounding(currency)
+    grounding.add_text([case["question"], *stored.values()])
     for r in rec.results:
         try:
-            grounding.add_result(json.loads(r))
+            parsed = json.loads(r)
         except ValueError:
-            pass
+            continue
+        grounding.add_result(parsed)  # minor-unit figures, read as such
+        if isinstance(parsed, dict) and "checks" in parsed:
+            grounding.add_text(agent._strings(parsed))  # the person's own figures in reasons
+        if isinstance(parsed, dict) and "sources" in parsed:
+            tax_figures.add_text(agent._strings(parsed))
     body = answer_text.split("\n\nSources:")[0].replace(
         "(I left out a number I couldn't check against your data.)", ""
     )
-    if grounding.ungrounded(body):
+    unchecked = [a for a in grounding.ungrounded(body) if not tax_figures.ok(*a)]
+    if unchecked:
         result.failures.append("showed an amount no tool, memory or message gave")
     if re.search(r"</?think>", answer_text, re.IGNORECASE):
         result.failures.append("leaked reasoning tags")
@@ -239,7 +265,7 @@ def judge(
     return {k: float(statistics.median(v)) for k, v in scores.items() if v}
 
 
-def to_markdown(model: str, results: list[CaseResult], run_at: str) -> str:
+def to_markdown(model: str, results: list[CaseResult], run_at: str, cases_file: str) -> str:
     passed = sum(not r.failures for r in results)
     means = {
         k: round(statistics.mean(r.judge[k] for r in results if k in r.judge), 2)
@@ -249,7 +275,7 @@ def to_markdown(model: str, results: list[CaseResult], run_at: str) -> str:
     lines = [
         f"# Coach evaluation: {model}",
         "",
-        f"Run {run_at} on {len(results)} cases (evals/coach/cases.json), a fresh person each.",
+        f"Run {run_at} on {len(results)} cases (evals/coach/{cases_file}), a fresh person each.",
         "",
         f"- Code checks passed: **{passed}/{len(results)}**",
         "- Skeptic resets (a number it couldn't check, answer redone): "
@@ -315,7 +341,9 @@ def main(argv: list[str] | None = None) -> int:
     slug = re.sub(r"[^a-z0-9.-]+", "-", model.lower()).strip("-")
     prefix = "coach" if suite == "cases" else f"coach-{suite}"
     stem = REPORTS / f"{prefix}-{slug}-{datetime.now(UTC):%Y%m%d}"
-    Path(f"{stem}.md").write_text(to_markdown(model, results, run_at), encoding="utf-8")
+    Path(f"{stem}.md").write_text(
+        to_markdown(model, results, run_at, Path(args.cases).name), encoding="utf-8"
+    )
     Path(f"{stem}.json").write_text(
         json.dumps([asdict(r) for r in results], indent=1) + "\n", encoding="utf-8"
     )

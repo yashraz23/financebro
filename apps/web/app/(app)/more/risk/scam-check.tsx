@@ -15,12 +15,16 @@ export function ScamCheck() {
     e.preventDefault();
     const text = String(new FormData(e.currentTarget).get("message") ?? "").trim();
     if (!text) return setError("Paste the message first.");
+    setResult(null);
     start(async () => {
       const r = await runAction(() => checkMessage(text));
       if (r.ok) {
         setResult(r.data);
         setError(null);
-      } else setError(r.error);
+      } else {
+        setResult(null);
+        setError(r.error);
+      }
     });
   };
 

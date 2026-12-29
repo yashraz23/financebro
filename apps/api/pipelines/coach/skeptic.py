@@ -21,7 +21,7 @@ from money.parse import parse_amount_text
 
 _CODES = "USD|EUR|GBP|INR|JPY|CAD|AUD|CHF|MXN|BRL|KRW|CNY|NZD|SGD|HKD|ZAR|SEK|NOK|DKK|RS"
 _WORDS = r"dollars?|bucks?|euros?|pounds?|quid|rupees?|yen"
-_NUM = r"\d[\d.,']*\d|\d"
+_NUM = r"\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d[\d.,']*\d|\d"
 _SUFFIX = r"(?:\s?(?:k|m|mn|bn|thousand|million|billion)\b)?"
 _AMOUNT = re.compile(
     rf"(?:[$€£¥₹₩]|\b(?:{_CODES})\s?|\b[A-Z]{{1,2}}\$)\s?-?(?:{_NUM}){_SUFFIX}"
@@ -30,7 +30,9 @@ _AMOUNT = re.compile(
 )
 # A bare number that could be money: thousands commas, or 4+ digits that aren't a year.
 _BARE = re.compile(
-    r"(?<![\w.,/$€£¥₹₩:-])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{4,}(?:\.\d+)?)(?![\w/:-]|\.\d)"
+    r"(?<![\w.,/$€£¥₹₩:])"
+    r"(\d{1,3}(?:[, \u00a0\u202f]\d{3})+(?:\.\d+)?|\d{4,}(?:\.\d+)?)"
+    r"(?![\w/:]|\.\d)"
 )
 _LABEL = re.compile(
     r"(?i)\b(form|forms|schedule|publication|pub\.?|line|lines|part|page|chapter|section|"
@@ -38,6 +40,17 @@ _LABEL = re.compile(
 )
 _FORM_NUMBERS = frozenset(
     {"1040", "1098", "1099", "1095", "2441", "4868", "5329", "8606", "8812", "8863", "8949", "8962"}
+)
+_YEARISH = re.compile(
+    r"(?i)\b(in|by|since|until|till|year|of|from|to|for|before|after|through|during|tax|"
+    r"jan\w*|feb\w*|mar\w*|apr\w*|may|jun\w*|jul\w*|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)"
+    r"(?:\.?\s+\d{1,2}(?:st|nd|rd|th)?)?\W*$"
+)
+_ISO_DATE = re.compile(r"^-\d\d-\d\d")
+_NUMBER_WORDS = re.compile(
+    r"(?i)\b(one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|hundred|"
+    r"thousand|million|a few|several|a couple of)\b[\w\s-]{0,30}\b(dollars?|bucks|euros?|pounds?|"
+    r"rupees?|grand)\b"
 )
 _SUFFIXED = re.compile(r"(?i)\d\s?(k|m|mn|bn|thousand|million|billion)\b")
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
@@ -75,8 +88,17 @@ def _read(raw: str, currency: str | None) -> tuple[int, str]:
 def amounts_in(text: str, currency: str | None) -> list[tuple[int, str]]:
     """(minor units, currency) for every amount written in the text. Anything that looks like an
     amount but can't be read exactly comes back as UNREADABLE."""
-    norm = unicodedata.normalize("NFKC", text)
+    norm = "".join(
+        ch for ch in unicodedata.normalize("NFKC", text) if unicodedata.category(ch) != "Cf"
+    )
     found: list[tuple[int, str]] = []
+    if _NUMBER_WORDS.search(norm):
+        found.append(UNREADABLE)  # "two thousand dollars": never read, so never shown unchecked
+    for i, ch in enumerate(norm):  # a currency sign the reader doesn't know, next to a number
+        if unicodedata.category(ch) == "Sc" and ch not in "$€£¥₹₩":
+            near = norm[max(0, i - 2) : i + 3]
+            if any(c.isdigit() for c in near):
+                found.append(UNREADABLE)
     spans: list[tuple[int, int]] = []
     for match in _AMOUNT.finditer(norm):
         spans.append(match.span())
@@ -85,8 +107,10 @@ def amounts_in(text: str, currency: str | None) -> list[tuple[int, str]]:
         if any(a <= match.start() < b for a, b in spans):
             continue
         digits = match.group(1)
-        if re.fullmatch(r"(19|20)\d\d", digits):
-            continue  # a year
+        before = norm[max(0, match.start() - 16) : match.start()]
+        is_year = re.fullmatch(r"(19|20)\d\d", digits) is not None
+        if is_year and (_YEARISH.search(before) or _ISO_DATE.match(norm[match.end() :])):
+            continue  # "in 2027", "tax year 2025", "Jan 7, 2027", "2027-01-15": a year
         if digits in _FORM_NUMBERS or _LABEL.search(
             norm[max(0, match.start() - 16) : match.start()]
         ):

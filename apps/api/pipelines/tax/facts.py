@@ -53,7 +53,7 @@ TAX_PAGE: dict[str, Any] = {
                     "Publication 17 (2025), Self-Employed Persons",
                 ),
                 _item(
-                    "65 or older: for 2025 through 2028 there may be an extra deduction of up to $6,000 per person on top of the standard deduction. It shrinks above $75,000 of modified AGI ($150,000 joint), needs a valid SSN, and married couples must file jointly.",
+                    "65 or older: for 2025 through 2028 there may be an extra deduction of up to $6,000 per person, whether or not you itemize. It shrinks above $75,000 of modified AGI ($150,000 joint), needs a valid SSN, and married couples must file jointly.",
                     SENIORS,
                     2025,
                     "IRS: Tax deductions for working Americans and seniors",

@@ -190,7 +190,16 @@ _STOP = set(
 
 
 def _tokens(text: str) -> list[str]:
-    return [w for w in _WORD.findall(text.lower()) if w not in _STOP]
+    """Words, with each hyphenated compound also split into its parts ("self-employment" is also
+    "self" and "employment"; "1099-NEC" is also "1099" and "nec")."""
+    out: list[str] = []
+    for w in _WORD.findall(text.lower()):
+        if w in _STOP:
+            continue
+        out.append(w)
+        if "-" in w:
+            out.extend(p for p in w.split("-") if p and p not in _STOP)
+    return out
 
 
 @dataclass
