@@ -33,11 +33,15 @@ from sqlalchemy.orm import Session
 from core.auth import Claims
 from core.brand import brand
 from core.config import get_settings
-from core.crypto import DecryptFailed, decrypt
+from core.crypto import CryptoUnavailable, DecryptFailed, decrypt
 from core.db import get_engine, user_session
 from core.llm import OpenRouter
 from money.ledger import balance
-from pipelines.night_watch import rules
+from pipelines.calendar import google
+from pipelines.calendar.ics import Event, IcsError, read_events
+from pipelines.calendar.spotter import OpenRouterSpotter, Spotter
+from pipelines.calendar.suggest import suggest
+from pipelines.night_watch import repeat_charges, rules
 from pipelines.night_watch import text as T
 from pipelines.night_watch.email import Notice, Sender, compose, sender_for
 from pipelines.night_watch.push import Pusher, Subscription, pusher_for
@@ -59,6 +63,8 @@ class Deps:
     pusher: Pusher | None = None
     sender: Sender | None = None
     writer: Writer | None = None
+    spotter: Spotter | None = None  # None: the word list decides (no model call)
+    fetch: Callable[[google.Address], google.Fetched] = google.fetch
 
 
 @dataclass
@@ -93,7 +99,12 @@ def default_deps() -> Deps:
         if s.night_watch_writer == "auto" and s.openrouter_api_key_strict
         else None
     )
-    return Deps(pusher=pusher_for(), sender=sender_for(), writer=writer)
+    spotter = (
+        OpenRouterSpotter(OpenRouter(s.openrouter_api_key_strict))
+        if s.openrouter_api_key_strict and not (s.reader_mode == "fake" and s.database_is_local)
+        else None
+    )
+    return Deps(pusher=pusher_for(), sender=sender_for(), writer=writer, spotter=spotter)
 
 
 def job_claims(user_id: UUID) -> Claims:
@@ -175,6 +186,7 @@ def run_user(
         ).first()
     if leased is not None:
         report.users_run += 1
+        find_bills(c, today, deps, engine, report)
         report.alerts_created += make_alerts(c, now, today, deps, engine, report)
     deliver(c, local, today, deps, engine, report)
     if leased is not None:
@@ -187,6 +199,82 @@ def run_user(
                 ),
                 {"d": today},
             )
+
+
+def find_bills(c: Candidate, today: date, deps: Deps, engine: Engine, report: Report) -> None:
+    """Step 1 (SPEC §7.3): repeat charges, then the Google calendar (at most once a day), both as
+    suggested bills. Each part fails on its own; nothing from the calendar is logged."""
+    due: Any = None
+    try:
+        with _session(engine, c.user_id) as db:
+            _as_user(db, c.user_id)
+            repeat_charges.propose(db, today)  # as the user: suggestions are their proposals
+    except Exception as exc:
+        report.failed("repeats", exc)
+    try:
+        with _session(engine, c.user_id) as db:
+            _as_user(db, c.user_id)
+            db.execute(text("set local role night_watch"))
+            due = (
+                db.execute(
+                    text(
+                        "select id, url_enc, last_attempt_on from public.calendar_sources"
+                        " where kind = 'google'"
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            if due is not None and due["last_attempt_on"] == today:
+                due = None
+            if due is not None:  # marked first: a calendar that breaks the job is tried tomorrow
+                db.execute(
+                    text("update public.calendar_sources set last_attempt_on = :d where id = :i"),
+                    {"d": today, "i": due["id"]},
+                )
+    except Exception as exc:
+        report.failed("calendar", exc)
+    if due is None:
+        return
+    try:
+        error: str | None = None
+        events: list[Event] = []
+        address: google.Address | None = None
+        try:
+            url = decrypt(due["url_enc"], f"calendar_sources.url_enc.{c.user_id}")
+            address = google.parse_address(url)
+        except (DecryptFailed, CryptoUnavailable):
+            error = "reconnect"
+        if address is None:
+            error = error or "reconnect"
+        else:
+            fetched = deps.fetch(address)
+            error = fetched.error
+            if fetched.body is not None:
+                try:
+                    events = read_events(fetched.body, today, google.MAX_BYTES)
+                except IcsError as bad:
+                    error = bad.code
+                except Exception:
+                    error = "ics_unreadable"  # shown to the person; nothing from the file logged
+        with _session(engine, c.user_id) as db:
+            _as_user(db, c.user_id)
+            if events and address is not None:  # as the user: suggestions are their proposals
+                home = db.execute(text("select home_currency from public.profiles")).scalar_one()
+                spotter = None if c.is_demo else deps.spotter
+                suggest(db, events, address.calendar_id, spotter, home)
+            db.execute(text("set local role night_watch"))
+            db.execute(
+                text(
+                    "update public.calendar_sources set last_error_code = cast(:e as text),"
+                    " last_fetched_at = case when cast(:e as text) is null then now()"
+                    " else last_fetched_at end"
+                    " where id = :i"
+                ),
+                {"e": error, "i": due["id"]},
+            )
+    except Exception as exc:
+        report.failed("calendar", exc)
 
 
 @dataclass(frozen=True)

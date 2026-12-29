@@ -576,7 +576,7 @@ independent oracle-test writer for the new money function); 31 findings, all tak
 **D-020 · 2026-12-27 · §7.3, §9, §11, §12 M5**: Night Watch, and what was cut from it.
 - **Split in two.** This PR covers reminders, low-balance warnings, in-app notices, push and email.
   Calendar import (Google secret iCal link and `.ics` upload, read by a Bill Spotter model) and
-  repeat-charge detection (§7.3 step 1) come in a follow-up PR. Their tables
+  repeat-charge detection (§7.3 step 1) came in the follow-up (D-022). Their tables
   (`calendar_sources`, `calendar_seen`) are already in this migration, so the follow-up adds
   code only.
 - **Who runs it.** Supabase Cron calls `POST /jobs/night-watch` with `X-Job-Token`, and the route
@@ -666,3 +666,50 @@ independent oracle-test writer for the new money function); 31 findings, all tak
   - Out-of-focus full-resolution photos of receipts are refused even when the large print is
     still legible. Large print survives more blur than a list, and nothing this simple can tell
     the two apart. The message says to try a sharper photo or add it by hand.
+
+**D-022 · 2026-12-28 · §3 Bill Spotter, §7.3, §2 rules 1, 3, 5, 8**: Finding bills in a calendar
+and in repeat charges (M5 part 2).
+- **Two ways in, as the spec says.** Upload an exported `.ics` (read once, never kept), or paste a
+  Google Calendar "Secret address in iCal format". Only the exact Google format is accepted and
+  the address is rebuilt from its parts before use. It's stored encrypted, never shown again or
+  logged, and Night Watch reads it once a day. Disconnecting tells the person to reset it in
+  Google too.
+- **The file is untrusted.** Before parsing, lines are unfolded and named exactly as the parser
+  does it, then: 1 MB (upload) or 2 MB (Google), at most 2,000 events, nesting no deeper than 4,
+  only daily, weekly, monthly or yearly rules with an interval of 400 or less, and every
+  VTIMEZONE dropped (only dates are used, and the parser caches every zone for the life of the
+  process). At most 10 calendar reads an hour per person. A rule with BY* parts that change the
+  dates (the 2nd Tuesday, the 1st and 15th) is skipped rather than given wrong dates, and a
+  COUNT-limited series that has ended isn't suggested. Suggestions keep the event's own day, so a
+  bill on the 31st stays on the 31st. An event that looks like an existing bill isn't suggested. Repeat rules are never
+  expanded from the file: the bill's repeat (weekly, every 2 weeks, monthly, yearly) is read from
+  the rule, and its next date comes from the money core's schedule code. The Google fetch follows
+  no redirects, uses no proxy, and stops at 2 MB or 15 s.
+- **The model only classifies** (rules 1, 5, 8). An event is considered only if it has a bill word
+  or an amount and isn't someone else's invitation (calendar spam is a phishing route). Only its
+  cleaned title goes to the Bill Spotter: links, emails and phone numbers are removed, and the
+  description never goes. The Spotter says "bill or not" and a type. The name is the cleaned
+  title, the amount is the one amount the event states (none or two different ones: blank), and
+  the dates come from the event. Unknown or repeated refs in the reply are dropped. It uses the
+  strict key (D-012), at most 20 batches of 25 events per person per month, and stops near the
+  app-wide cap. Past either limit, or with no strict key, a word list decides instead, so it
+  always works and never spends: a clear bill word (rent, insurance, subscription, ...) is
+  enough, while a vague one (pay, due, water) needs a stated amount too. `READER_MODE=fake` keeps
+  the Spotter off as well, so browser tests never spend.
+- **Seen once.** `calendar_seen` keeps a keyed hash of each event checked (never its text), so a
+  daily refresh or a re-upload sends nothing twice. Both it and the suggestion keys are looked up
+  under every key in `SECRETS_KEYS`, so a key rotation doesn't bring anything back. Suggestions are proposals in Lane 3
+  ('night_watch'), keyed by the event, not the upload, so they're never suggested twice.
+  "Add as a bill" goes through the same code as typing one in, once (rule 3). "Not a bill" clears
+  the event's text from the proposal and keeps only what stops it coming back (§7.3: store only
+  events confirmed as bills).
+- **Repeat charges, code only.** No model, unlike SPEC §3, which has the Bill Spotter decide
+  these too. These are the person's own ledger rows, so there is nothing to classify and no
+  injection risk. The rule: 3 or more plain posted purchases from one merchant in the last 120
+  days, about a month (25-35 days) or a week (6-8 days) apart, within 10% of the latest amount,
+  still recent, and no existing bill with a similar name. Shared expenses, bill payments already
+  linked to a bill, transfers, holds and excluded one-offs are left out, so no charge is counted
+  as two things. Past charges of a confirmed repeat bill stay in daily spend until they age out
+  of its 56 days, so the Runway is slightly cautious for up to 8 weeks.
+- **Not done here:** pending suggestions don't expire yet, and nothing checks for rising prices
+  (M7).

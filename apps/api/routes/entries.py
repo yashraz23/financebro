@@ -13,12 +13,12 @@ from zoneinfo import available_timezones
 from fastapi import APIRouter, HTTPException, status
 from pydantic import AfterValidator, BaseModel, Field, field_validator
 from sqlalchemy import text
-from sqlalchemy.orm import Session
 
 from core.db import UserDb
 from money.currency import UnknownCurrencyError, minor_unit_exponent
-from money.schedule import ScheduleError, parse_rule
-from services.bills import BillError, pay_bill
+from money.schedule import ScheduleError
+from services.bills import BillError, insert_bill, pay_bill
+from services.bills import repeat_rule as _repeat_rule
 
 router = APIRouter(tags=["entries"])
 MAX_MINOR = 10**13
@@ -87,17 +87,6 @@ def _currency(code: str | None) -> str | None:
     except UnknownCurrencyError:
         raise ValueError("unknown currency code") from None  # never echo input (SPEC §9)
     return upper
-
-
-def _repeat_rule(repeat: Repeat, anchor: date) -> dict[str, Any] | None:
-    if repeat == "once":
-        return None
-    if repeat == "yearly":
-        rule: dict[str, Any] = {"freq": "yearly", "dates": [anchor.strftime("%m-%d")]}
-    else:
-        rule = {"freq": repeat, "interval": 1, "anchor_date": anchor.isoformat()}
-    parse_rule(rule)  # the money core must be able to read whatever we store
-    return rule
 
 
 def _json(value: dict[str, Any] | None) -> str | None:
@@ -232,37 +221,9 @@ def onboard(body: Onboarding, db: UserDb) -> dict[str, Any]:
 
     if body.biggest_bill is not None and not has_bill:
         created["bill_id"] = str(
-            _insert_bill(db, currency, body.biggest_bill.model_dump(), created["account_id"])
+            insert_bill(db, currency, body.biggest_bill.model_dump(), created["account_id"])
         )
     return created
-
-
-def _insert_bill(db: Session, currency: str, bill: dict[str, Any], account_id: str | None) -> UUID:
-    rule = _repeat_rule(bill["repeat"], bill["due_on"])
-    bill_id: UUID = db.execute(
-        text(
-            "insert into public.bills (name, amount_minor, currency, type, repeat_rule,"
-            " next_due_on, account_id)"
-            " values (:n, :amt, :cur, :type, cast(:rule as jsonb), :due, :acct) returning id"
-        ),
-        {
-            "n": bill["name"],
-            "amt": bill["amount_minor"],
-            "cur": currency,
-            "type": bill["type"],
-            "rule": _json(rule),
-            "due": bill["due_on"],
-            "acct": account_id,
-        },
-    ).scalar_one()
-    db.execute(
-        text(
-            "insert into public.bill_occurrences (bill_id, due_on, amount_minor, currency, status)"
-            " values (:b, :due, :amt, :cur, 'due')"
-        ),
-        {"b": bill_id, "due": bill["due_on"], "amt": bill["amount_minor"], "cur": currency},
-    )
-    return bill_id
 
 
 # ---- Transactions (manual entry) --------------------------------------------------------------
@@ -374,7 +335,7 @@ def add_bill(body: NewBill, db: UserDb) -> dict[str, str]:
     if currency is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Choose your currency first.")
     try:
-        bill_id = _insert_bill(
+        bill_id = insert_bill(
             db, currency, body.model_dump(), str(body.account_id) if body.account_id else None
         )
     except ScheduleError as exc:
