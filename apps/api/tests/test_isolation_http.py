@@ -45,6 +45,7 @@ class User:
     alert_id: str
     subscription_id: str
     suggestion_id: str
+    memory_id: str
 
 
 def _admin_headers() -> dict[str, str]:
@@ -190,6 +191,13 @@ def _make_user(label: str) -> User:
             ),
             {"u": user_id, "h": uuid.uuid4().bytes * 2},
         ).scalar_one()
+        memory_id = conn.execute(
+            text(
+                "insert into public.memories (user_id, key, value)"
+                " values (:u, 'coaching_style', 'Short answers') returning id"
+            ),
+            {"u": user_id},
+        ).scalar_one()
         # A suggested bill (calendar or repeat charge).
         suggestion_id = conn.execute(
             text(
@@ -224,6 +232,7 @@ def _make_user(label: str) -> User:
         str(alert_id),
         str(subscription_id),
         str(suggestion_id),
+        str(memory_id),
     )
 
 
@@ -279,6 +288,7 @@ OTHER_USERS_ID: dict[str, Callable[[User], str]] = {
     "alert_id": lambda u: u.alert_id,
     "subscription_id": lambda u: u.subscription_id,
     "suggestion_id": lambda u: u.suggestion_id,
+    "memory_id": lambda u: u.memory_id,
 }
 
 _TODAY = date.today().isoformat()
@@ -295,6 +305,7 @@ _EXPENSE: dict[str, object] = {
 SAMPLE_BODIES: dict[tuple[str, str], dict[str, object]] = {
     ("POST", "/bills/{bill_id}/paid"): {"due_on": "2027-01-01"},
     ("POST", "/bills/suggestions/{suggestion_id}/confirm"): {},
+    ("PATCH", "/memories/{memory_id}"): {"value": "Long answers"},
     ("POST", "/accounts/{account_id}/balance"): {"amount_minor": 1},
     ("POST", "/proposals/{proposal_id}/confirm"): {"account_id": str(uuid.uuid4())},
     ("POST", "/holds/{transaction_id}"): {"went_through": True},

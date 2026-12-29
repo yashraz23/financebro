@@ -12,6 +12,7 @@ from core.config import get_settings
 from routes import (
     accounts,
     calendar,
+    coach,
     entries,
     health,
     inbox,
@@ -53,6 +54,7 @@ def create_app() -> FastAPI:
     app.include_router(notifications.router)
     app.include_router(jobs.router)
     app.include_router(calendar.router)
+    app.include_router(coach.router)
     return app
 
 

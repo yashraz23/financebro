@@ -84,6 +84,23 @@ export type Bill = {
   repeat_rule: { freq: string } | null;
 };
 
+export type CoachCard =
+  | { type: "ForecastCard"; what_if?: { amount_minor: number; date: string } }
+  | { type: "SpendingCard"; days: number }
+  | { type: "BillCard"; ids: string[] }
+  | { type: "SplitCard"; ids: string[] }
+  | { type: "ProposalCard"; ids: string[] };
+
+export type ChatMessage = { id: string; role: "user" | "assistant"; content: string; cards: CoachCard[]; created_at: string };
+
+export type Spending = {
+  days: number;
+  totals: { currency: string; spent_minor: number }[];
+  by_category: { category: string; currency: string; spent_minor: number; count: number }[];
+};
+
+export type Memory = { id: string; key: string; value: string; updated_at: string };
+
 export type BillSuggestion = {
   id: string;
   source: "calendar" | "repeat";

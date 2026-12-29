@@ -31,7 +31,8 @@ def pending(db: Session) -> list[dict[str, Any]]:
     rows = db.execute(
         text(
             "select id, payload, created_at from public.proposals"
-            " where source_lane = 'night_watch' and kind = 'add_bill' and status = 'pending'"
+            " where source_lane in ('night_watch', 'coach') and kind = 'add_bill'"
+            " and status = 'pending'"
             " order by created_at desc, id limit 50"
         )
     ).mappings()
@@ -59,7 +60,7 @@ def _lock(db: Session, proposal_id: UUID) -> dict[str, Any]:
         db.execute(
             text(
                 "select id, status, payload from public.proposals where id = :id"
-                " and source_lane = 'night_watch' and kind = 'add_bill' for update"
+                " and source_lane in ('night_watch', 'coach') and kind = 'add_bill' for update"
             ),
             {"id": proposal_id},
         )

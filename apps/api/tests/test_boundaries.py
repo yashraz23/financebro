@@ -7,7 +7,10 @@ API_DIR = Path(__file__).resolve().parents[1]
 ADMIN_ALLOWED = {"demo", "tests"}  # seeding and test fixtures
 # The Night Watch job runs each user as that user (D-020): only its local command-line runner
 # (refused outside local and test) may look a user up through the admin connection.
-ADMIN_ALLOWED_FILES = {("pipelines", "night_watch", "__main__.py")}
+ADMIN_ALLOWED_FILES = {
+    ("pipelines", "night_watch", "__main__.py"),
+    ("pipelines", "coach", "eval.py"),  # local-only harness: makes throwaway people
+}
 
 
 def _py_files() -> list[Path]:
