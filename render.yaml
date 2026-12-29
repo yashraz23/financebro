@@ -3,11 +3,11 @@ services:
   - type: web
     name: api
     runtime: docker
-    plan: free # beta only; move to an always-on plan before strangers use it (SPEC §11)
+    plan: free # sleeps when idle; before strangers use it, change to 0.5c-512mb (always on, SPEC §11)
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: .
     healthCheckPath: /health
-    autoDeploy: false # deploys are an explicit step (SPEC §14: ask before deploying)
+    autoDeployTrigger: "off" # deploys are an explicit step (SPEC §14: ask before deploying)
     envVars:
       - key: ENV
         value: production
