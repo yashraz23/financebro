@@ -19,6 +19,7 @@ roles:
     model: qwen/qwen3.8-27b
     max_tokens: 4000
     reasoning: { effort: none }   # default effort xhigh eats the budget and returns blank answers
+    provider: { ignore: [google-vertex] }  # strict zero retention even on the reader's key (D-023)
   reader:
     # Yash accepted Google's Safety Retention for the reader (DECISIONS D-012). zdr: true keeps it
     # on Google Vertex (AI Studio endpoints are not zero-retention). About $0.001 per screenshot.
@@ -47,3 +48,4 @@ roles:
     model: openai/gpt-oss-120b    # reasoning is mandatory for this model; "none" is rejected
     max_tokens: 4000
     reasoning: { effort: low }
+    provider: { ignore: [google-vertex] }

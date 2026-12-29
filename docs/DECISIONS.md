@@ -713,3 +713,44 @@ and in repeat charges (M5 part 2).
   of its 56 days, so the Runway is slightly cautious for up to 8 weeks.
 - **Not done here:** pending suggestions don't expire yet, and nothing checks for rising prices
   (M7).
+
+**D-023 · 2026-12-29 · §3, §4, §7.5, §8, §10, §12 M6**: The Coach.
+- **Our own tool loop instead of LangChain `create_agent`** (SPEC §3, §4). The loop is small:
+  stream from OpenRouter, run the tools the model asks for, repeat. It lives next to the client
+  that already enforces the zero-retention provider block, logs every call's cost and applies the
+  caps, so those stay in one place and are tested once. Switching to LangChain later only changes
+  `pipelines/coach/agent.py`.
+- **The Skeptic shows nothing unchecked** (rule 1). Answers stream a sentence at a time, and each
+  sentence is checked by code before it's shown: every amount must match a tool result, a memory
+  or something the person wrote (rounding to a whole unit is allowed; a sum or estimate is not).
+  If one fails, the partial answer is cleared and the model answers again once, told which amount
+  wasn't in its data. A sentence that still fails is left out, with a note saying so. The model
+  check for tax answers waits for M7 (Tax Guide).
+- **Limits per message:** 8 tool calls (asking for more ends the answer), 1 retry, 60 seconds.
+  Each person gets 40 Coach messages a month, and the app-wide cap pauses the Coach without
+  touching anything else.
+- **Tools** (read-only, in the person's own session): Runway, what-if, spending by category,
+  bills, splits, plus three that write. A suggested bill is a proposal (Lane 1, 'coach') that
+  shows with the other suggestions on the Bills page and is added only when confirmed (rule 3).
+  remember and forget write memory.
+- **Cards** (§8): ForecastCard (with a what-if), SpendingCard, BillCard, SplitCard and
+  ProposalCard. The model sends a type and record ids, and each card loads its own numbers from
+  the API. GoalCard and SourceCard come with goals and the Researcher.
+- **Memory** (§7.5) is checked in code whatever the model asks: never health or immigration
+  details (a word list), never account or card numbers (6 or more digits), and an amount only if
+  the person wrote it in that message. Keys are snake_case and saving to one replaces it. The
+  Memory page under More shows, edits and deletes everything.
+- **Models:** the Coach uses the strict key when set, otherwise the main key, with Google
+  endpoints ignored so it stays strict zero-retention either way (D-012). The judge does the same.
+  Locally, `READER_MODE=fake` (or no key) uses a fake Coach that picks one tool by keyword and
+  answers with that tool's numbers, through the same loop, Skeptic and cards.
+- **Evaluation** (§10): `python -m pipelines.coach.eval` runs 40 cases across Maya, Devon, Rosa
+  and Walt: normal, vague, impossible, contradiction, memory (including a sensitive one),
+  currency, tax, investment and injection. Each case uses a fresh copy of a persona. Code checks
+  cover the expected tool, unchecked amounts, forbidden phrases (assumed jobs or paychecks,
+  investment picks, followed injections) and required ones. The judge (gpt-oss-120b, a different
+  family) scores tone, clarity and helpfulness three times, and the middle score counts. The
+  report is saved in `evals/reports/`.
+- **Not in this PR:** the Researcher (web search). It needs care so no personal detail ever goes
+  into a query, and it comes as a follow-up. Comparing the judge with 10 answers Yash scores (§10
+  lesson 5) needs Yash.

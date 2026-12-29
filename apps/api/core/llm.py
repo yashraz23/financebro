@@ -155,3 +155,113 @@ class OpenRouter:
         if not isinstance(content, str) or not content.strip():
             return Reply(content=None, usage=usage, error="unreadable_reply")
         return Reply(content=content, usage=usage, error=None)
+
+
+# ---- Streaming with tools (the Coach, SPEC §3, §7.5; DECISIONS D-023) -------------------------
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: str  # JSON text, parsed (and checked) by the caller
+
+
+@dataclass(frozen=True)
+class StreamEvent:
+    """`text`: a piece of the answer. The last event has `done` set, with any tool calls the model
+    asked for, the usage, and an error code if the call failed."""
+
+    text: str = ""
+    done: bool = False
+    tool_calls: tuple[ToolCall, ...] = ()
+    usage: Usage | None = None
+    error: ErrorCode | None = None
+
+
+def stream_chat(
+    client: "OpenRouter",
+    role: str,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
+    timeout: float = 30.0,
+) -> Any:
+    """Yields StreamEvents. Same provider block, cost accounting and error codes as `chat`."""
+    cfg = role_config(role)
+    if not client._key or not cfg.model:
+        yield StreamEvent(done=True, error="reader_unavailable")
+        return
+    request: dict[str, Any] = {
+        "model": cfg.model,
+        "messages": messages,
+        "max_tokens": cfg.max_tokens,
+        "provider": cfg.provider,
+        "stream": True,
+        "usage": {"include": True},
+    }
+    if tools:
+        request["tools"] = tools
+    if cfg.temperature is not None:
+        request["temperature"] = cfg.temperature
+    if cfg.reasoning is not None:
+        request["reasoning"] = cfg.reasoning
+    calls: dict[int, dict[str, str]] = {}
+    usage: Usage | None = None
+    try:
+        with client._http.stream(
+            "POST",
+            OPENROUTER_URL,
+            headers={"Authorization": f"Bearer {client._key}"},
+            json=request,
+            timeout=timeout,
+        ) as response:
+            if response.status_code != 200:
+                yield StreamEvent(done=True, error="reader_failed")
+                return
+            for line in response.iter_lines():
+                if not line.startswith("data:"):
+                    continue  # keep-alive comments
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data)
+                except ValueError:
+                    continue
+                if not isinstance(chunk, dict):
+                    continue
+                if "error" in chunk:
+                    yield StreamEvent(done=True, usage=usage, error="reader_failed")
+                    return
+                usage = _usage(cfg.model, chunk) or usage
+                for choice in chunk.get("choices") or []:
+                    delta = choice.get("delta") or {}
+                    piece = delta.get("content")
+                    if isinstance(piece, str) and piece:
+                        yield StreamEvent(text=piece)
+                    for tc in delta.get("tool_calls") or []:
+                        slot = calls.setdefault(
+                            int(tc.get("index", 0)), {"id": "", "name": "", "args": ""}
+                        )
+                        slot["id"] = tc.get("id") or slot["id"]
+                        fn = tc.get("function") or {}
+                        slot["name"] += fn.get("name") or ""
+                        slot["args"] += fn.get("arguments") or ""
+    except httpx.TimeoutException:
+        yield StreamEvent(
+            done=True,
+            usage=usage or Usage(cfg.model, None, 0, 0, UNKNOWN_COST_MICRO_USD),
+            error="reader_timeout",
+        )
+        return
+    except httpx.HTTPError:
+        yield StreamEvent(done=True, usage=usage, error="reader_failed")
+        return
+    if usage is None:
+        usage = Usage(cfg.model, None, 0, 0, UNKNOWN_COST_MICRO_USD)
+    found = tuple(
+        ToolCall(c["id"] or f"call_{i}", c["name"], c["args"] or "{}")
+        for i, c in sorted(calls.items())
+        if c["name"]
+    )
+    yield StreamEvent(done=True, tool_calls=found, usage=usage)
