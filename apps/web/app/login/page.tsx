@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { InviteBanner } from "@/components/invite-banner";
+import { LegalLinks } from "@/components/legal-links";
 import { brand } from "@/lib/brand";
 import { CodeLogin, LoginForm } from "./login-form";
 
@@ -16,6 +18,9 @@ export default function LoginPage() {
         <p>{brand.tagline}</p>
       </header>
       <InviteBanner />
+      <p className="rounded-md bg-card px-4 py-3">
+        Just looking? <Link href="/demo" className="font-bold underline underline-offset-4">Try the demo</Link>, no sign-up needed.
+      </p>
       <LoginForm />
       <CodeLogin />
       {showDemo && (
@@ -33,6 +38,7 @@ export default function LoginPage() {
           </p>
         </aside>
       )}
+      <LegalLinks />
     </main>
   );
 }

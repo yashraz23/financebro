@@ -1,12 +1,36 @@
 # Money app (working name in `brand.json`)
 
-A web app for anyone who wants to know where their money goes and what's coming next. You
-screenshot a payment and it logs it, it splits shared costs, warns you *before* a bill hits an
-empty account, and answers money and tax questions in plain English. The full build spec is
-[SPEC.md](SPEC.md); [docs/DECISIONS.md](docs/DECISIONS.md) records every place the build differs.
+A web app that shows where your money goes and what's coming next. It never connects to a bank and
+can't move money: you add things by typing, by screenshot or from a calendar.
 
-**Status:** milestone 0 (skeleton): repo, CI, login, database with row-level security, and demo
-data for four made-up people. No money features yet; they start in milestone 1.
+![The home screen for a made-up student: her balance, a warning that it runs low before payday, and a 35-day forecast line](docs/images/runway.png)
+
+## What it does
+
+- **Runway:** your balance for the next 35 days, with every bill and payday on it, and a warning
+  before a bill hits an empty account. Type "$400 flight in 12 days" to see the line bend.
+- **Inbox:** screenshot a payment and it reads the details; you confirm before anything is saved.
+- **Splits:** shared costs in a group, who owes whom, and a short list of payments to settle up.
+- **Night Watch:** reminders by phone or email, and bills found in your calendar.
+- **Coach:** answers questions about your money. Code works out the numbers, and a checker stops any
+  figure that isn't in them.
+- **Taxes and risk checks:** US federal tax answers linked to IRS pages, and simple checks such as
+  "is card debt growing?".
+- **Demo:** try it as one of four made-up people at `/demo`, with no sign-up.
+- **Your data:** export everything in one file, or delete it all.
+
+**Status:** all the milestones in [SPEC.md](SPEC.md) are built. It isn't open to the public yet:
+[docs/DEPLOY.md](docs/DEPLOY.md) section 7 lists what's left. [docs/DECISIONS.md](docs/DECISIONS.md)
+records every place the build differs from the spec.
+
+## How it works
+
+Next.js web app → FastAPI service → Postgres (Supabase) with row-level security.
+
+- **Code does the math, never the AI.** Money is whole cents in tested Python (`apps/api/money/`).
+- **The AI proposes, you confirm.** It can't change your records, move money or message anyone.
+- **Each person sees only their own data.** The database enforces it, and tests check it for every
+  table and every API route.
 
 ## Run it (Windows, macOS or Linux)
 
@@ -43,6 +67,7 @@ is invented, and nothing in this repo is real financial data.
 | Row-level security (SQL) | `pnpm db:test` |
 | API isolation against the database | in `apps/api`: `uv run pytest -m db` |
 | Browser tests at 390px and 1280px | `pnpm --filter web e2e` |
+| A backup can be restored | `pnpm backup:test` |
 | App name only in `brand.json` | `pnpm check:brand`, `pnpm brand:rename-check` |
 
 CI runs all of these on every pull request, plus a secret scan.
@@ -50,9 +75,10 @@ CI runs all of these on every pull request, plus a secret scan.
 ## Layout
 
 ```
-apps/web     Next.js 16 web app (login, home)
-apps/api     FastAPI service: auth, per-user database sessions, money core, demo data
+apps/web     Next.js 16 web app
+apps/api     FastAPI service: money core, AI pipelines, reminders, demo data
 supabase/    config, migrations with row-level security, pgTAP tests
-scripts/     one-command dev, brand checks, email templates
-docs/        decisions log
+evals/       made-up screenshots and questions that score the AI features
+scripts/     one-command dev, backup test, brand checks, email templates
+docs/        decisions, deploy guide, money rules
 ```

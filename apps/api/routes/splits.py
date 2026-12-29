@@ -15,6 +15,7 @@ from pydantic import AfterValidator, BaseModel, Field
 
 from core.auth import Claims, current_user
 from core.db import UserDb
+from core.demo import real_account
 from money.currency import UnknownCurrencyError, minor_unit_exponent
 from routes.entries import MAX_MINOR, SafeText
 from services import splits
@@ -170,7 +171,7 @@ def remove_member(group_id: UUID, member_id: UUID, db: UserDb) -> dict[str, Any]
     return _call(lambda: splits.remove_member(db, group_id, member_id))
 
 
-@router.post("/groups/{group_id}/members/{member_id}/invite")
+@router.post("/groups/{group_id}/members/{member_id}/invite", dependencies=[Depends(real_account)])
 def issue_invite(group_id: UUID, member_id: UUID, db: UserDb) -> dict[str, Any]:
     return _call(lambda: splits.issue_invite(db, group_id, member_id))
 
@@ -180,12 +181,12 @@ def revoke_invite(group_id: UUID, member_id: UUID, db: UserDb) -> dict[str, Any]
     return _call(lambda: splits.revoke_invite(db, group_id, member_id))
 
 
-@router.post("/invites/preview")
+@router.post("/invites/preview", dependencies=[Depends(real_account)])
 def preview_invite(body: InviteToken, db: UserDb) -> dict[str, Any]:
     return _call(lambda: splits.preview_invite(db, body.token))
 
 
-@router.post("/invites/claim")
+@router.post("/invites/claim", dependencies=[Depends(real_account)])
 def claim_invite(body: Claim, db: UserDb) -> dict[str, Any]:
     return _call(lambda: splits.claim_invite(db, body.token, body.age_confirmed))
 

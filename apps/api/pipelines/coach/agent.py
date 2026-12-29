@@ -24,6 +24,7 @@ from sqlalchemy import text
 from core.auth import Claims
 from core.config import get_settings
 from core.db import user_session
+from core.demo import is_demo_visitor
 from core.llm import OpenRouter, StreamEvent, ToolCall, Usage, stream_chat
 from core.prompts import load_prompt
 from pipelines.coach import memory, tools
@@ -35,6 +36,7 @@ MAX_TOOL_CALLS = 8
 DEADLINE_SECONDS = 60.0
 HISTORY = 12
 CHAT_MONTHLY_ALLOWANCE = 40
+DEMO_ALLOWANCE = 5  # per demo visitor, who lasts a day
 
 
 class Llm(Protocol):
@@ -178,9 +180,24 @@ def check_allowance(claims: Claims) -> None:
                 "The Coach is paused for everyone until next month. "
                 "The rest of the app still works.",
             )
+        demo = is_demo_visitor(claims)
+        if demo and (
+            db.execute(text("select public.demo_spend_today()")).scalar_one()
+            >= s.demo_daily_cap_micro_usd
+        ):
+            raise CoachRefused(
+                503, "The demo Coach has answered enough for today. Everything else still works."
+            )
+        allowance = DEMO_ALLOWANCE if demo else CHAT_MONTHLY_ALLOWANCE
         taken = db.execute(
-            text("select public.take_coach_message(:n)"), {"n": CHAT_MONTHLY_ALLOWANCE}
+            text("select public.take_coach_message(:n)"), {"n": allowance}
         ).scalar_one()
+        if not taken and demo:
+            raise CoachRefused(
+                429,
+                f"That's the demo's {DEMO_ALLOWANCE} Coach messages. "
+                "Create a free account to keep asking.",
+            )
         if not taken:
             raise CoachRefused(
                 429,
@@ -494,14 +511,14 @@ def _strings(value: Any) -> list[str]:
 
 
 def _save(claims: Claims, result: Answer) -> None:
+    # The costs first, on their own: they count even if the account was deleted during the answer.
     try:
         with user_session(claims) as db:
             for usage, ok in result.usages:
                 db.execute(
                     text(
-                        "insert into public.llm_usage (role, model, provider, input_tokens,"
-                        " output_tokens, cost_micro_usd, ok)"
-                        " values ('coach', :m, :p, :i, :o, :c, :ok)"
+                        "select public.record_coach_cost(:m, :p, cast(:i as integer),"
+                        " cast(:o as integer), cast(:c as bigint), :ok)"
                     ),
                     {
                         "m": usage.model,
@@ -512,15 +529,20 @@ def _save(claims: Claims, result: Answer) -> None:
                         "ok": ok,
                     },
                 )
-            content = "".join(result.shown).strip()
-            if content or result.cards:
-                db.execute(
-                    text(
-                        "insert into public.chat_messages (role, content, cards)"
-                        " values ('assistant', :c, cast(:k as jsonb))"
-                    ),
-                    {"c": content[:8000], "k": json.dumps(result.cards)},
-                )
+    except Exception as exc:
+        log.warning("coach cost not saved: %s", type(exc).__name__)
+    content = "".join(result.shown).strip()
+    if not content and not result.cards:
+        return
+    try:
+        with user_session(claims) as db:
+            db.execute(
+                text(
+                    "insert into public.chat_messages (role, content, cards)"
+                    " values ('assistant', :c, cast(:k as jsonb))"
+                ),
+                {"c": content[:8000], "k": json.dumps(result.cards)},
+            )
     except Exception as exc:  # never log the content; a lost history line isn't a failed answer
         log.warning("coach save failed: %s", type(exc).__name__)
 

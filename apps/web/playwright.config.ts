@@ -3,6 +3,8 @@ import { defineConfig } from "@playwright/test";
 // Needs the local Supabase stack with demo data (`pnpm dev` once, or CI's integration job).
 // Locally, reuses running servers; in CI, starts the API and the built web app.
 const ci = Boolean(process.env.CI);
+// WEB_URL points the tests at another web server (e.g. a build on another port).
+const web = process.env.WEB_URL ?? "http://localhost:3000";
 
 export default defineConfig({
   testDir: "./e2e",
@@ -11,7 +13,7 @@ export default defineConfig({
   retries: ci ? 1 : 0,
   reporter: ci ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
-    baseURL: "http://localhost:3000",
+    baseURL: web,
     trace: "retain-on-failure",
   },
   projects: [
@@ -33,7 +35,7 @@ export default defineConfig({
     },
     {
       command: ci ? "pnpm start" : "pnpm dev",
-      url: "http://localhost:3000/login",
+      url: `${web}/login`,
       reuseExistingServer: !ci,
       timeout: 180_000,
     },

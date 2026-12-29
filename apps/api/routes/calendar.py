@@ -14,6 +14,7 @@ from core.auth import Claims, current_user
 from core.config import get_settings
 from core.crypto import CryptoUnavailable, encrypt
 from core.db import UserDb, user_session
+from core.demo import real_account
 from core.llm import OpenRouter
 from pipelines.calendar import google
 from pipelines.calendar.ics import IcsError, read_events
@@ -147,7 +148,9 @@ class GoogleLink(BaseModel):
     url: str = Field(min_length=10, max_length=600)
 
 
-@router.post("/calendar/google", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/calendar/google", status_code=status.HTTP_201_CREATED, dependencies=[Depends(real_account)]
+)
 def connect_google(
     body: GoogleLink, claims: Annotated[Claims, Depends(current_user)], db: UserDb
 ) -> dict[str, Any]:

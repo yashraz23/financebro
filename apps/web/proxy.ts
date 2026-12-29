@@ -7,7 +7,7 @@ import { safeNext } from "@/lib/safe-next";
 
 const PUBLIC_PATHS = ["/login", "/auth/"];
 // /join must load signed out so it can keep the invite (from the link's #fragment) before sign-in.
-const PUBLIC_EXACT = ["/join"];
+const PUBLIC_EXACT = ["/join", "/demo", "/privacy", "/terms"];
 
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
@@ -39,7 +39,8 @@ export async function proxy(request: NextRequest) {
     url.search = back ? `?next=${encodeURIComponent(back)}` : "";
     return NextResponse.redirect(url);
   }
-  if (signedIn && path === "/login") {
+  // Demo visitors (anonymous logins) may open /login: that's how they get a real account.
+  if (signedIn && !data?.claims.is_anonymous && path === "/login") {
     const url = request.nextUrl.clone();
     url.pathname = safeNext(request.nextUrl.searchParams.get("next"), request.nextUrl.origin) ?? "/";
     url.search = "";

@@ -16,6 +16,7 @@ from sqlalchemy import text
 from core.auth import Claims, current_user
 from core.config import get_settings
 from core.db import UserDb, affected
+from core.demo import real_account
 from pipelines.night_watch import notices
 from pipelines.night_watch.email import email_ready
 from pipelines.night_watch.push import pusher_for
@@ -119,7 +120,7 @@ def get_settings_view(db: UserDb) -> dict[str, Any]:
     }
 
 
-@router.patch("/notifications/settings")
+@router.patch("/notifications/settings", dependencies=[Depends(real_account)])
 def change_settings(body: SettingsChange, db: UserDb) -> dict[str, Any]:
     sent = body.model_dump(exclude_unset=True)
     for column in ("notify_push", "notify_email", "notify_show_amounts", "time_zone"):
@@ -159,7 +160,12 @@ class Device(BaseModel):
     endpoint: str = Field(min_length=1, max_length=2048)
 
 
-@router.post("/push/subscriptions", status_code=status.HTTP_201_CREATED, response_model=None)
+@router.post(
+    "/push/subscriptions",
+    status_code=status.HTTP_201_CREATED,
+    response_model=None,
+    dependencies=[Depends(real_account)],
+)
 def save_device(
     body: NewDevice, claims: Annotated[Claims, Depends(current_user)], db: UserDb
 ) -> dict[str, Any] | JSONResponse:

@@ -1,6 +1,6 @@
-# Deploying the beta
+# Deploying
 
-Free tiers, private beta only (SPEC §11). Supabase hosts the database and login, Render the API,
+Sections 1 to 6 set up the free private beta (SPEC §11); section 7 opens it to everyone. Supabase hosts the database and login, Render the API,
 Vercel the web app. Everything below needs Yash's accounts; nothing deploys automatically.
 
 Before anyone outside the team can sign up, the hosted project needs a real email provider:
@@ -35,7 +35,9 @@ Supabase's built-in email only delivers to project team members, 2 per hour (DEC
    of `supabase/templates/confirmation.html` (run `node scripts/gen-email-templates.mjs` first; it
    carries the app name from `brand.json`).
 9. **Authentication → SMTP:** your email provider's SMTP settings, then raise the email rate limit.
-10. **Authentication → Attack protection:** turn on CAPTCHA before the M4 beta (SPEC §9).
+10. **Authentication → Attack protection:** turn on CAPTCHA with Cloudflare Turnstile and paste its
+    secret key. Set the matching site key as `NEXT_PUBLIC_TURNSTILE_SITE_KEY` in Vercel **first**,
+    and redeploy: once CAPTCHA is on, sign-ins without it fail.
 
 ## 2. Render (API)
 
@@ -153,6 +155,7 @@ Supabase's built-in email only delivers to project team members, 2 per hour (DEC
    | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | the publishable key |
    | `API_URL` | `https://<api>.onrender.com` |
    | `NEXT_PUBLIC_API_URL` | `https://<api>.onrender.com` |
+   | `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | the Turnstile site key (section 1, step 10) |
 
 3. Deploy. Vercel Hobby is for personal, non-commercial use; budget Pro before launch (D-010).
 
@@ -172,7 +175,7 @@ uv run python -m demo.seed
 ```
 
 It creates `maya|devon|rosa|walt@demo.test` (password `demo-pass-1`). Remove them before real
-testers arrive, or keep them only on a separate demo project (the public demo comes in M8).
+testers arrive, or keep them only on a separate project. The public demo at `/demo` doesn't use them.
 
 ## 5. Smoke test on a real phone
 
@@ -206,3 +209,52 @@ Add user**, tick **Auto Confirm User**, and give them a password (they can also 
 - Phone A adds a real shared expense; both phones show the same "Everyone's balance". Phone B
   records paying back (Settle up); both show "All settled up". Try "This payment didn't happen" on
   the other phone: it stops counting on both until it's withdrawn.
+
+## 7. Opening to everyone (M8)
+
+Do these in order. Steps 1 to 3 cost money or need a decision, so they are Yash's.
+
+1. **Legal check.** Ask a professional whether the FTC Safeguards Rule applies (SPEC §9), and have
+   `/privacy` and `/terms` read. Put a contact address in `brand.json` (`support_email`); both pages
+   show it.
+2. **Paid plans.** Check current prices first.
+   - Supabase Pro: daily backups, and the project no longer pauses when idle.
+   - Render: change `plan: free` in `render.yaml` to a paid instance, so the API never sleeps.
+   - Vercel Pro: Hobby is for personal, non-commercial use only.
+3. **Email.** Custom SMTP on a verified domain (section 1, step 9), or strangers never get their
+   confirmation email.
+4. **Schema:** `pnpm exec supabase db push --remote`, then deploy the API, then the web app.
+5. **Supabase → Authentication:**
+   - **Hooks → Before user created:** Postgres function `public.before_user_created`. Without it, a
+     paused signup only holds on the page, and the demo has no limit on visitors.
+   - **Sign in / Providers:** turn on **anonymous sign-ins** (the demo).
+   - **Rate limits:** anonymous sign-ins 30 an hour per address.
+   - **CAPTCHA:** on (section 1, step 10).
+6. **Cron:** check `sweep-demos` is listed next to the others.
+7. **Test the hosted backup.** Take a dump and restore it on your computer. It holds real people's
+   data, so keep it in `private/` (gitignored) and delete it afterwards. Use the **session pooler**
+   address, and type the password when asked:
+
+   ```powershell
+   docker exec -it supabase_db_financebro pg_dump "postgresql://postgres.<project-ref>@<pooler-host>:5432/postgres" -Fc -n public -n auth -f /tmp/hosted.dump
+   docker cp supabase_db_financebro:/tmp/hosted.dump private/hosted.dump
+   docker exec supabase_db_financebro rm /tmp/hosted.dump
+   pnpm backup:test --file private/hosted.dump
+   Remove-Item private/hosted.dump
+   ```
+
+   A real recovery uses **Database → Backups → Restore** in Supabase, which also brings back the
+   cron jobs and vault secrets that this dump leaves out.
+8. **Check the waitlist limit sees real addresses.** Post to `/waitlist` six times from one
+   computer: the sixth must answer 429. From another network it must still work. (It relies on
+   the `CF-Connecting-IP` header from Cloudflare in front of Render.)
+9. **Try it as a stranger** in a private window: open `/demo`, look around as all four people, then
+   sign up with a new address, export, and delete everything.
+
+Day to day, in the SQL editor:
+
+```sql
+update public.app_settings set signups = 'paused';  -- or 'open', or 'auto' (pause at 80% of the AI cap)
+select email, created_at from public.waitlist where invited_at is null order by created_at;
+update public.waitlist set invited_at = now() where email = '<address>';  -- then email them
+```

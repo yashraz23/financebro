@@ -259,6 +259,10 @@ def _auth(u: User) -> dict[str, str]:
     return {"Authorization": f"Bearer {u.token}"}
 
 
+# The only routes that answer without a login (D-025): each has its own tests in tests/launch.
+PUBLIC = {"/signup-status", "/waitlist"}
+
+
 def _api_routes() -> list[tuple[str, str]]:
     """Every documented route and method, read from the OpenAPI schema (FastAPI 0.168 nests
     included routers, so app.routes no longer lists them flat)."""
@@ -266,7 +270,7 @@ def _api_routes() -> list[tuple[str, str]]:
     return sorted(
         (path, method.upper())
         for path, ops in paths.items()
-        if path != "/health"
+        if path != "/health" and path not in PUBLIC
         for method in ops
         if method in {"get", "post", "put", "patch", "delete"}
     )
