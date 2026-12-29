@@ -31,10 +31,18 @@ Supabase's built-in email only delivers to project team members, 2 per hour (DEC
 
 7. **Authentication → URL configuration:** Site URL `https://<web>.vercel.app`; redirect URL
    `https://<web>.vercel.app/auth/confirm`.
-8. **Authentication → Emails:** confirmation subject "Confirm your email address"; paste the body
-   of `supabase/templates/confirmation.html` (run `node scripts/gen-email-templates.mjs` first; it
-   carries the app name from `brand.json`).
-9. **Authentication → SMTP:** your email provider's SMTP settings, then raise the email rate limit.
+8. **Authentication → SMTP:** your email provider's SMTP settings, then raise the email rate limit.
+   Do this before step 9: projects created since June 2026 can't edit email templates on the
+   built-in email service. Until then, add accounts by hand (section 6).
+9. **Authentication → Emails:** run `node scripts/gen-email-templates.mjs` (it puts the app name
+   from `brand.json` in), then paste both bodies from `supabase/templates/`:
+   - **Confirm signup:** `confirmation.html`, subject "Confirm your email address". The default
+     template's link doesn't work with this app.
+   - **Magic link:** `magic_link.html`, subject "Your sign-in code". Without it the email has a
+     link instead of the 6-digit code the sign-in page asks for.
+
+   Under **Sign in / Providers → Email**, keep "Confirm email" on and set the minimum password
+   length to 8 with letters and digits, and the code length to 6, as in `supabase/config.jsonc`.
 10. **Authentication → Attack protection:** turn on CAPTCHA with Cloudflare Turnstile and paste its
     secret key. Set the matching site key as `NEXT_PUBLIC_TURNSTILE_SITE_KEY` in Vercel **first**,
     and redeploy: once CAPTCHA is on, sign-ins without it fail.
@@ -156,6 +164,7 @@ Supabase's built-in email only delivers to project team members, 2 per hour (DEC
    | `API_URL` | `https://<api>.onrender.com` |
    | `NEXT_PUBLIC_API_URL` | `https://<api>.onrender.com` |
    | `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | the Turnstile site key (section 1, step 10) |
+   | `ENABLE_EXPERIMENTAL_COREPACK` | `1`, so Vercel uses the pnpm version in `package.json` |
 
 3. Deploy. Vercel Hobby is for personal, non-commercial use; budget Pro before launch (D-010).
 
@@ -190,7 +199,7 @@ testers arrive, or keep them only on a separate project. The public demo at `/de
 ## 6. Two people on two phones (M4 done-when)
 
 The splits check needs the deployed app and a second person who can sign in. Until the email
-provider is set up (section 1, step 9), make their account by hand: **Authentication → Users →
+provider is set up (section 1, step 8), make their account by hand: **Authentication → Users →
 Add user**, tick **Auto Confirm User**, and give them a password (they can also sign in with the
 6-digit code once email works).
 
@@ -219,9 +228,9 @@ Do these in order. Steps 1 to 3 cost money or need a decision, so they are Yash'
    show it.
 2. **Paid plans.** Check current prices first.
    - Supabase Pro: daily backups, and the project no longer pauses when idle.
-   - Render: change `plan: free` in `render.yaml` to a paid instance, so the API never sleeps.
+   - Render: change `plan: free` in `render.yaml` to `0.5c-512mb`, so the API never sleeps.
    - Vercel Pro: Hobby is for personal, non-commercial use only.
-3. **Email.** Custom SMTP on a verified domain (section 1, step 9), or strangers never get their
+3. **Email.** Custom SMTP on a verified domain (section 1, step 8), or strangers never get their
    confirmation email.
 4. **Schema:** `pnpm exec supabase db push --remote`, then deploy the API, then the web app.
 5. **Supabase → Authentication:**

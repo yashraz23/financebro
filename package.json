@@ -6,7 +6,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "prepare": "git config core.hooksPath .githooks && node scripts/gen-email-templates.mjs",
+    "prepare": "node scripts/prepare.mjs",
     "dev": "node scripts/dev.mjs",
     "env:local": "node scripts/env.mjs",
     "check:brand": "node scripts/check-brand.mjs",
