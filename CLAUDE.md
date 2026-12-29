@@ -19,6 +19,7 @@ disagree. The app's name lives only in `brand.json`.
   local stack only). Emails land in Mailpit; hosted keys come from `node scripts/env.mjs --hosted-keys`
 - Screenshot eval: `pnpm eval:screens` (re-render `evals/screenshots`), then in apps/api
   `uv run python -m pipelines.inbox.eval` (needs `OPENROUTER_API_KEY`; `--fake` checks the harness)
+- Backups: `pnpm backup:test` (dump, restore into a scratch database, compare; local stack)
 - Brand: `pnpm check:brand` (no hard-coded name), `pnpm brand:rename-check` (rename works)
 - Deploy: `docs/DEPLOY.md` (Supabase, Render via `render.yaml`, Vercel). Ask before any deploy.
 
@@ -73,6 +74,10 @@ disagree. The app's name lives only in `brand.json`.
   splits migration; a deferred trigger checks every split adds up and writes the history, so
   pgTAP tests fire it with `set constraints all immediate` (see `supabase/tests/splits.test.sql`).
   Invite tokens are hashed in the API; `/join#token` keeps them out of URLs the server sees.
+- Demo visitors are anonymous logins (`is_anonymous`, D-025). A new route that sends anything out,
+  costs money or touches other people needs `dependencies=[Depends(real_account)]`.
+- A new table goes in `EXPORTED` or `LEFT_OUT` (`services/export.py`), and a new outside service on
+  the privacy page (`app/privacy/page.tsx`).
 - Model output is data: never log it, never store it raw (clean, redact, map to fixed lists), and
   never let it decide what is saved. Locally, with no OpenRouter key, a fake reader stands in.
 - Server Actions cap bodies at 1 MB; images go through `app/(app)/inbox/upload/route.ts`.

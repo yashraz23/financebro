@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
+import { LegalLinks } from "@/components/legal-links";
 import { SignOutForm } from "@/components/sign-out-form";
 import { ApiError, apiGet, type Account, type Profile } from "@/lib/api";
 import { getSignedIn } from "@/lib/supabase/server";
@@ -29,10 +30,12 @@ export default function MorePage() {
         <Link href="/more/taxes" className="rounded-md bg-card px-4 py-3 font-bold">Taxes</Link>
         <Link href="/more/risk" className="rounded-md bg-card px-4 py-3 font-bold">Risk checks</Link>
         <Link href="/more/memory" className="rounded-md bg-card px-4 py-3 font-bold">What the Coach remembers</Link>
+        <Link href="/more/data" className="rounded-md bg-card px-4 py-3 font-bold">Export or delete my data</Link>
       </nav>
       <Suspense fallback={<p role="status">Loading your accounts...</p>}>
         <Accounts />
       </Suspense>
+      <LegalLinks />
     </main>
   );
 }
@@ -53,7 +56,7 @@ async function Accounts() {
   return (
     <section aria-labelledby="accounts-heading" className="flex flex-col gap-3">
       <p>
-        Signed in as <strong data-testid="signed-in-email">{profile.email ?? session.email}</strong>
+        Signed in as <strong data-testid="signed-in-email">{profile.email ?? session.email ?? "a demo visitor"}</strong>
         {profile.home_currency ? ` · ${profile.home_currency}` : ""}
         {profile.time_zone ? ` · ${profile.time_zone}` : ""}
       </p>

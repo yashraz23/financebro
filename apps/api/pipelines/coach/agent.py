@@ -24,6 +24,7 @@ from sqlalchemy import text
 from core.auth import Claims
 from core.config import get_settings
 from core.db import user_session
+from core.demo import is_demo_visitor
 from core.llm import OpenRouter, StreamEvent, ToolCall, Usage, stream_chat
 from core.prompts import load_prompt
 from pipelines.coach import memory, tools
@@ -35,6 +36,7 @@ MAX_TOOL_CALLS = 8
 DEADLINE_SECONDS = 60.0
 HISTORY = 12
 CHAT_MONTHLY_ALLOWANCE = 40
+DEMO_ALLOWANCE = 5  # per demo visitor, who lasts a day
 
 
 class Llm(Protocol):
@@ -178,9 +180,24 @@ def check_allowance(claims: Claims) -> None:
                 "The Coach is paused for everyone until next month. "
                 "The rest of the app still works.",
             )
+        demo = is_demo_visitor(claims)
+        if demo and (
+            db.execute(text("select public.demo_spend_today()")).scalar_one()
+            >= s.demo_daily_cap_micro_usd
+        ):
+            raise CoachRefused(
+                503, "The demo Coach has answered enough for today. Everything else still works."
+            )
+        allowance = DEMO_ALLOWANCE if demo else CHAT_MONTHLY_ALLOWANCE
         taken = db.execute(
-            text("select public.take_coach_message(:n)"), {"n": CHAT_MONTHLY_ALLOWANCE}
+            text("select public.take_coach_message(:n)"), {"n": allowance}
         ).scalar_one()
+        if not taken and demo:
+            raise CoachRefused(
+                429,
+                f"That's the demo's {DEMO_ALLOWANCE} Coach messages. "
+                "Create a free account to keep asking.",
+            )
         if not taken:
             raise CoachRefused(
                 429,

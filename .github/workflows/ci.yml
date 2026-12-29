@@ -79,6 +79,8 @@ jobs:
       - name: API isolation tests against the database
         run: uv run pytest -m db
         working-directory: apps/api
+      - name: A database backup can be restored
+        run: pnpm backup:test
       - run: pnpm --filter web exec playwright install --with-deps chromium
       - run: pnpm --filter web build
       - name: Browser tests (390px and 1280px)

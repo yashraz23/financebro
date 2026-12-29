@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from core.auth import Claims, current_user
 from core.config import get_settings
 from core.db import UserDb
+from core.demo import real_account
 from pipelines.inbox.image import MAX_BYTES, ImageRejected, clean_image
 from pipelines.inbox.interpret import CATEGORIES
 from pipelines.inbox.reader import get_reader
@@ -64,7 +65,7 @@ async def _read_body(request: Request) -> bytes:
     return bytes(body)
 
 
-@router.post("/uploads", status_code=status.HTTP_201_CREATED)
+@router.post("/uploads", status_code=status.HTTP_201_CREATED, dependencies=[Depends(real_account)])
 async def upload(
     request: Request,
     claims: Annotated[Claims, Depends(current_user)],

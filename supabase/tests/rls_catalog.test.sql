@@ -49,8 +49,9 @@ select is_empty(
          select 1 from pg_attribute a
          where a.attrelid = c.oid and a.attname in ('user_id', 'group_id') and not a.attisdropped
        )
-       and c.relname <> 'groups' $$,
-  'every table except groups has a user_id or group_id owner column'
+       -- app-wide, about nobody signed in: no one can read or write them (checked below)
+       and c.relname not in ('groups', 'app_settings', 'waitlist') $$,
+  'every table except groups (and the two app-wide ones) has a user_id or group_id owner column'
 );
 
 -- api_user: logs in, owns nothing, never bypasses row-level security.
@@ -98,6 +99,28 @@ select is(
         has_function_privilege('api_user', 'public.night_watch_candidates()', 'EXECUTE')],
   array[false, false, false, false, true, true],
   'Night Watch functions run only for the role that needs them'
+);
+
+-- Launch (D-025): who may run what. A signed-in user can fill a demo (it refuses real accounts)
+-- and delete themselves; only the API's login role asks about signups; only Supabase Auth runs
+-- the signup check; nobody but cron sweeps.
+select is(
+  array[has_function_privilege('authenticated', 'public.delete_my_account()', 'EXECUTE'),
+        has_function_privilege('authenticated', 'public.load_demo(jsonb, jsonb)', 'EXECUTE'),
+        has_function_privilege('authenticated', 'public.signup_status(bigint)', 'EXECUTE'),
+        has_function_privilege('authenticated', 'public.join_waitlist(text)', 'EXECUTE'),
+        has_function_privilege('authenticated', 'public.before_user_created(jsonb)', 'EXECUTE'),
+        has_function_privilege('authenticated', 'public.sweep_demos()', 'EXECUTE'),
+        has_function_privilege('supabase_auth_admin', 'public.before_user_created(jsonb)', 'EXECUTE'),
+        has_function_privilege('api_user', 'public.signup_status(bigint)', 'EXECUTE')],
+  array[true, true, false, false, false, false, true, true],
+  'launch functions run only for the role that needs them'
+);
+select ok(
+  not has_table_privilege('authenticated', 'public.waitlist', 'SELECT, INSERT, UPDATE, DELETE')
+  and not has_table_privilege('authenticated', 'public.app_settings', 'SELECT, INSERT, UPDATE, DELETE')
+  and not has_table_privilege('api_user', 'public.waitlist', 'SELECT'),
+  'nobody can read the waitlist or the settings through the API'
 );
 
 -- SECURITY DEFINER functions pin search_path and are not callable by anon.

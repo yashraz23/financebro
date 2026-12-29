@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     reader_mode: Literal["auto", "openrouter", "fake", "off"] = "auto"
     screenshot_monthly_allowance: int = 40  # reads per user per calendar month (UTC)
     llm_monthly_cap_micro_usd: int = 20_000_000  # $20 for the whole app per month
+    # What all demo visitors' Coach answers may cost per day (UTC): $1.
+    demo_daily_cap_micro_usd: int = 1_000_000
     stored_image_cap_bytes: int = 100 * 1024 * 1024  # undeleted screenshots, app-wide
     uploads_per_minute: int = 10
     # A second key whose OpenRouter guardrail turns Safety Retention off: every role except the

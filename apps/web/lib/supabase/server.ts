@@ -24,7 +24,7 @@ export async function createClient() {
 }
 
 /** The verified signed-in user and their access token, or null. */
-export async function getSignedIn(): Promise<{ email: string | null; accessToken: string } | null> {
+export async function getSignedIn(): Promise<{ email: string | null; accessToken: string; demo: boolean } | null> {
   // A session check is always request-time work: token expiry compares against the clock, which
   // Cache Components refuses during prerendering (next/dist/docs/messages/blocking-prerender-current-time).
   await connection();
@@ -36,5 +36,6 @@ export async function getSignedIn(): Promise<{ email: string | null; accessToken
   const accessToken = sessionData.session?.access_token;
   if (!accessToken) return null;
   const email = typeof data.claims.email === "string" ? data.claims.email : null;
-  return { email, accessToken };
+  // An anonymous login is a demo visitor (DECISIONS D-025).
+  return { email, accessToken, demo: data.claims.is_anonymous === true };
 }

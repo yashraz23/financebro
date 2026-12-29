@@ -7,7 +7,7 @@ import { safeNext } from "@/lib/safe-next";
 
 const PUBLIC_PATHS = ["/login", "/auth/"];
 // /join must load signed out so it can keep the invite (from the link's #fragment) before sign-in.
-const PUBLIC_EXACT = ["/join"];
+const PUBLIC_EXACT = ["/join", "/demo", "/privacy", "/terms"];
 
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });

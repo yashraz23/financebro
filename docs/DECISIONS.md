@@ -843,3 +843,31 @@ and in repeat charges (M5 part 2).
     median, 8 s at worst) and sometimes less complete, because a sentence that can't be
     checked is dropped. Tax evaluation runs on the final code score 7/10 (each case passes in
     some run). Earlier, looser runs scored 10/10 but could show unchecked figures.
+
+**D-025 · 2026-12-28 · §4, §9, §12 M8**: Launch: open signup, the public demo, export and delete.
+- **The demo is a private copy per visitor, not one shared account.** Picking a person makes a
+  Supabase anonymous login and fills it with that person's invented data (`load_demo()`), so
+  strangers never see each other's changes and every row-level rule applies as usual. "Resets
+  daily" means each copy is erased within 24 hours (`sweep-demos`, hourly). At most 200 at once.
+- **Demo visitors can't** upload, invite or join, turn on notifications, save a device or link a
+  Google calendar (`core/demo.py`). They get 5 Coach messages, and all demo visitors together get
+  $1 of AI a day (`DEMO_DAILY_CAP_MICRO_USD`), so strangers can't spend the real users' budget.
+- **A demo login can't become an account** (`demo_stays_demo`): Supabase would allow it by adding an
+  email, which skips the signup pause and keeps the invented data. People sign up fresh instead.
+- **Signups pause at 80% of the monthly AI cap**, enforced in the database by a Supabase Auth hook
+  (`before_user_created`), not only on the page. `app_settings.signups` forces it open or paused;
+  setting `waitlist.invited_at` lets one person in.
+- **Delete is immediate and covers the login and every row that is only that person's.** Shared
+  expenses stay for the group with the name used there: they are the other members' records too.
+  AI cost rows stay without the person, so deleting an account can't reset the budget. The page
+  says all this except the last, which the privacy page says.
+- **Export is one JSON file** read in the person's own session. A test fails if a new table is in
+  neither `EXPORTED` nor `LEFT_OUT`.
+- **CAPTCHA is Cloudflare Turnstile**, off until a site key is set.
+- **Backup restore, tested 2026-12-28** (`pnpm backup:test`): the local database (59 tables, 980
+  rows) was dumped, restored into an empty database and compared. Every table's rows and checksum,
+  the policies, functions, triggers and constraints matched, and row-level security still kept
+  people apart. This proves the method on local data. The hosted backup still needs the same test
+  once the hosted project exists (DEPLOY section 7).
+- **Not done here:** paid hosting is a checklist in DEPLOY, because it spends money. The privacy
+  page and terms are plain-English drafts that no lawyer has read.
