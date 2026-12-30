@@ -5,6 +5,14 @@ can't move money: you add things by typing, by screenshot or from a calendar.
 
 ![The home screen for a made-up student: her balance, a warning that it runs low before payday, and a 35-day forecast line](docs/images/runway.png)
 
+## Demo
+
+<img src="docs/images/demo.gif" width="320" alt="A 24-second walk through the app as a made-up student: the 35-day balance forecast, trying a $400 flight, adding a payment from a screenshot, splitting costs with roommates, and asking the Coach">
+
+Maya is made up, and so is all her data. The recording uses the stand-in AI from the tests, so the
+screenshot reading and the Coach's wording aren't from a live model. The numbers come from the app's
+own code. To try it yourself, [run it on your computer](#run-it-windows-macos-or-linux).
+
 ## What it does
 
 - **Runway:** your balance for the next 35 days, with every bill and payday on it, and a warning
@@ -16,11 +24,11 @@ can't move money: you add things by typing, by screenshot or from a calendar.
   figure that isn't in them.
 - **Taxes and risk checks:** US federal tax answers linked to IRS pages, and simple checks such as
   "is card debt growing?".
-- **Demo:** try it as one of four made-up people at `/demo`, with no sign-up.
+- **Demo mode:** look around as one of four made-up people at `/demo`, with no sign-up.
 - **Your data:** export everything in one file, or delete it all.
 
-**Status:** all the milestones in [SPEC.md](SPEC.md) are built. It isn't open to the public yet:
-[docs/DEPLOY.md](docs/DEPLOY.md) section 7 lists what's left. [docs/DECISIONS.md](docs/DECISIONS.md)
+**Status:** all the milestones in [SPEC.md](SPEC.md) are built. It isn't hosted anywhere:
+[docs/DEPLOY.md](docs/DEPLOY.md) explains how to put it online. [docs/DECISIONS.md](docs/DECISIONS.md)
 records every place the build differs from the spec.
 
 ## How it works
