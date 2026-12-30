@@ -1,8 +1,8 @@
 #!/bin/sh
-# Rejects commit messages that credit an AI as author or co-author (docs/DECISIONS.md D-002).
+# Rejects co-author trailers and "Generated with" footers (docs/DECISIONS.md D-002).
 # Git for Windows runs hooks with its bundled sh, so this works in PowerShell sessions too.
-if grep -Eiq '(co-authored-by:.*(claude|anthropic|openai|copilot|gpt|gemini))|(generated (with|by) .*(claude|ai\b|copilot|chatgpt))|noreply@anthropic\.com' "$1"; then
-  echo "commit-msg: AI attribution found in the commit message. Remove it (docs/DECISIONS.md D-002)." >&2
+if grep -Eiq '^[^[:alnum:]]*(co-authored-by:|generated with )' "$1"; then
+  echo "commit-msg: remove the co-author trailer or tool footer (docs/DECISIONS.md D-002)." >&2
   exit 1
 fi
 exit 0

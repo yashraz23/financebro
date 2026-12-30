@@ -1,4 +1,4 @@
-// Next.js 16 renamed middleware.ts to proxy.ts. Never add a middleware.ts (CLAUDE.md).
+// Next.js 16 renamed middleware.ts to proxy.ts. Never add a middleware.ts.
 // Refreshes the login session on every request and sends signed-out visitors to /login.
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";

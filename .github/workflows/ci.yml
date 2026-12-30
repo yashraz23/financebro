@@ -108,25 +108,25 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   attribution:
-    # docs/DECISIONS.md D-002: no AI credited as author or co-author in any commit.
+    # docs/DECISIONS.md D-002: no co-author trailers or tool footers in any commit.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Reject AI attribution in this PR's commits
+      - name: Reject co-author trailers and tool footers in this PR's commits
         run: |
           range="origin/${{ github.base_ref }}..HEAD"
-          if git log --format=%B "$range" | grep -Eiq 'co-authored-by:.*(claude|anthropic|openai|copilot|gpt|gemini)|generated (with|by) .*(claude|copilot|chatgpt)|noreply@anthropic\.com'; then
-            echo "::error::AI attribution found in a commit message (docs/DECISIONS.md D-002)"
+          if git log --format=%B "$range" | grep -Eiq '^[^[:alnum:]]*(co-authored-by:|generated with )'; then
+            echo "::error::co-author trailer or tool footer found in a commit message (docs/DECISIONS.md D-002)"
             git log --format='%h %s' "$range"
             exit 1
           fi
-          echo "no AI attribution in $(git rev-list --count "$range") commits"
+          echo "no co-author trailers in $(git rev-list --count "$range") commits"
       - name: Never edit a migration that is already on the base branch
-        # CLAUDE.md: applied migrations are never edited. The local guard hook reads the local
-        # origin/main, which can be stale; this compares with the real base branch.
+        # Applied migrations are never edited. This compares with the real
+        # base branch, not a local copy that can be stale.
         run: |
           base="origin/${{ github.base_ref }}"
           changed=$(git diff --name-status "$base"...HEAD -- supabase/migrations | awk '$1 != "A" {print $2}')

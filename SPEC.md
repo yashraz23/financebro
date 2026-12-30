@@ -1,6 +1,5 @@
 # FinanceBro: build spec
 
-**For:** Claude Code, building this repo with Yash
 **Status:** v2.2, December 22, 2026. Built for everyone. FinanceBro is the working name
 **Changes in v2.2:** corrections from the milestone 0 review (stack facts checked December 21, 2026, and gaps in the money rules). Each one is marked *(v2.2)* and explained in `docs/DECISIONS.md`.
 **Definition of done:** section 12. Build one milestone at a time and stop after each one.
@@ -165,13 +164,11 @@ Send `provider: {"zdr": true, "data_collection": "deny"}` on **every** OpenRoute
 
 ```
 financebro/
-├── CLAUDE.md                 # short, see section 14
 ├── SPEC.md                   # this file
 ├── README.md
 ├── .env.example              # names only, no values
 ├── brand.json                # app name, tagline, support email
 ├── docs/DECISIONS.md         # every divergence from this spec, with the reason (v2.2)
-├── .claude/                  # settings, hooks, review agents (v2.2)
 ├── scripts/                  # one-command dev, brand checks, email templates (v2.2)
 ├── apps/
 │   ├── web/                  # Next.js
@@ -462,7 +459,7 @@ The Coach can only use cards from a fixed list: `ForecastCard`, `SpendingCard`, 
 - Add secret scanning to CI.
 - Write a plain-English privacy page naming every outside service that touches user data.
 
-**Before opening to the public,** Yash should check whether the FTC Safeguards Rule applies. It covers more than banks, including financial advisors and tax preparers, and has lighter requirements for businesses holding information on fewer than 5,000 people. This is a question for someone qualified, not for Claude Code to decide.
+**Before opening to the public,** Yash should check whether the FTC Safeguards Rule applies. It covers more than banks, including financial advisors and tax preparers, and has lighter requirements for businesses holding information on fewer than 5,000 people. This is a question for someone qualified.
 
 ---
 
@@ -539,7 +536,7 @@ Each one ends with something Yash can click. **Stop after each milestone, show t
 
 | # | Build | Done when |
 |---|---|---|
-| **0. Skeleton** | Repo, CI, login, database, `CLAUDE.md`, demo data for Maya, Devon, Rosa and Walt, 90 days each | One command starts everything on Windows. CI passes. Two test users can't see each other's data. Changing the name in `brand.json` changes it across the app |
+| **0. Skeleton** | Repo, CI, login, database, demo data for Maya, Devon, Rosa and Walt, 90 days each | One command starts everything on Windows. CI passes. Two test users can't see each other's data. Changing the name in `brand.json` changes it across the app |
 | **1. Money core** | Ledger, credit cards, splits, simplify, forecast, currency. No AI | Every golden and property test passes |
 | **2. The Runway** | Design system, first two minutes, home screen, manual entry, bills, what-if. Deployed | All four demo people's Runways make sense on a real phone, "$400 flight" bends the line, and a new user gets a Runway in under 2 minutes |
 | **3. Inbox** | Screenshot pipeline and proposals | Screenshot targets met. Images are deleted on schedule |
@@ -569,43 +566,24 @@ Each one ends with something Yash can click. **Stop after each milestone, show t
 
 ## 14. How to work in this repo
 
-**Create `CLAUDE.md` in milestone 0.** Keep it under 100 lines: commands, the rules in section 2, and pointers to this file.
+**Rules that can't slip:**
 
-**Set up hooks and permissions for rules that can't slip:**
-
-- A `Stop` hook that runs the fast check (types, lint, money tests) and blocks finishing if it fails
-- Block edits to `.env*` and to migrations that have already been applied
-- Ask before pushing, deploying, or running anything against the live database
-- *(v2.2)* Never credit Claude or any AI as author or co-author: no `Co-Authored-By` trailers, no "Generated with" footers. Settings, a commit-msg hook and CI enforce it
+- Run the fast check (types, lint, money tests) before calling anything finished
+- Never edit a migration that has already been applied, and never commit `.env*`
+- Deploying, or running anything against the live database, is always a deliberate step
+- *(v2.2)* No `Co-Authored-By` trailers or "Generated with" footers in commits. A commit-msg hook and CI enforce it
 - *(v2.2)* "Applied" means the migration file exists on `origin/main`. `.env.example` stays editable
 
 **For each milestone:**
 
-1. Start a fresh session. Read this file and the code that exists.
+1. Read this file and the code that exists.
 2. Write a short plan. List anything unclear, with a recommended answer.
 3. Build in small commits on a branch named `m3-inbox`, and so on. Write tests alongside the code.
 4. Run everything, then open the app and look at it at 390px and 1280px wide.
-5. Have a fresh subagent compare the diff with this spec. Ask it for gaps that affect correctness or safety, and to skip style.
+5. Compare the diff with this spec. Look for gaps that affect correctness or safety, and skip style.
 6. Report what works, what doesn't, and the test output. Never call something done if a check is failing or was skipped.
 
 If this spec is wrong or out of date, say so and suggest a change here. Don't quietly work around it.
-
-### Prompt to start
-
-```
-Read @SPEC.md fully. We're building milestone 0 only.
-First, tell me anything in the spec that's unclear, risky or out of date,
-with your recommendation for each. Then write a short plan and wait for my OK.
-Don't write code yet.
-```
-
-### Prompt for each milestone after that
-
-```
-Read @SPEC.md and @CLAUDE.md. We're building milestone N only.
-Check that the previous milestone's "done when" still passes, then give me
-a short plan and wait for my OK.
-```
 
 ---
 
@@ -613,7 +591,6 @@ a short plan and wait for my OK.
 
 Checked December 21, 2026. Prices and limits change, so recheck before relying on them.
 
-- Claude Code guidance: https://code.claude.com/docs/en/best-practices
 - LangChain approvals: https://docs.langchain.com/oss/python/langchain/human-in-the-loop
 - OpenRouter data retention: https://openrouter.ai/docs/guides/features/zdr
 - OpenRouter prices and zero-retention endpoints *(v2.2: official sources, replacing benchlm.ai)*: https://openrouter.ai/api/v1/models and https://openrouter.ai/api/v1/endpoints/zdr
