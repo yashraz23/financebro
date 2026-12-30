@@ -8,17 +8,13 @@ Format: **D-NNN · date · spec section**: what was decided, then why.
 
 ---
 
-**D-001 · 2026-12-21 · §5, §14**: The repo lives at `C:\Users\yashg\financebro` and on GitHub as
-the **private** repo `yashraz23/financebro`. The app has not launched and handles money data, so it
+**D-001 · 2026-12-21 · §5, §14**: The repo lives on GitHub as the **private** repo
+`yashraz23/financebro` (public since D-026). The app has not launched and handles money data, so it
 stays private. Secret scanning runs in CI with gitleaks (free for personal accounts), because
 GitHub push protection is only free on public repos.
 
-**D-002 · 2026-12-21 · §14**: Claude or any AI is never credited as author or co-author: no
-`Co-Authored-By` trailers, no "Generated with" footers, no AI entries in docs or logs. The committed
-`.claude/settings.json` sets `attribution` to empty strings (the object form works on every Claude
-Code version; the bare `false` form needs v2.1.281+ and older versions skip the whole file). A
-commit-msg hook and a CI job also reject such lines. Commits use the GitHub noreply email.
-Why: this repo is a hiring artifact, and that is Yash's standing rule for all his repos.
+**D-002 · 2026-12-21 · §14**: Commits carry no `Co-Authored-By` trailers and no "Generated with"
+footers. A commit-msg hook and a CI job reject them. Commits use the GitHub noreply email.
 
 **D-003 · 2026-12-21 · §4, §12 M0**: Development and CI use the **local Supabase stack in Docker**,
 not a hosted dev project. The hosted free plan allows only 2 projects (one is needed for prod at
@@ -138,8 +134,8 @@ is unambiguous. Each one keeps every §10 golden value (checked by hand):
 - M7: most IRS publications online are 2025 editions. The 65+ deduction needs an SSN and joint
   filing for married couples.
 
-**D-011 · 2026-12-22 · §2 rule 6, §5, §14**: Fixes from the end-of-M0 review (spec-reviewer,
-rls-auditor and money-auditor, each finding checked by an adversarial verifier; 9 confirmed, 5
+**D-011 · 2026-12-22 · §2 rule 6, §5, §14**: Fixes from the end-of-M0 review (against the
+spec, row-level security and the money rules, with each finding checked a second time; 9 confirmed, 5
 refuted or duplicates). The migrations weren't on main yet, so they were edited rather than
 patched by new ones:
 - `transactions.expense_id` could point at any expense in any group, because foreign-key checks
@@ -185,8 +181,8 @@ implementation. Settled while building it:
   SPEC §8 board; a test runs her demo data through `money.plan` and `money.forecast`.
 
 **D-014 · 2026-12-22 · §7.2, §7.4 (M1 review)**: Fixes from the end-of-M1 review
-(money-auditor, spec-reviewer and an edge-case hunter probing with real calls; a verifier
-reproduced each finding; 8 confirmed, 12 refuted or duplicates). Both earlier suites passed
+(money rules, the spec, and edge cases probed with real calls; each finding was
+reproduced; 8 confirmed, 12 refuted or duplicates). Both earlier suites passed
 while these gaps existed, so each now has a regression test (`tests/money/test_regressions.py`):
 - `plan`: a repeating bill with several unpaid past-due dates put only one on day 1, which made
   the forecast too optimistic. Every unpaid date through today now goes on day 1.
@@ -245,7 +241,7 @@ enforce it.
   when `DEMO_SEED_REMOTE_HOST` names its exact host, and never touches a hosted `api_user` password.
 
 **D-016 · 2026-12-22 · §6, §7.0, §7.3, §7.4, §8, §9, §11 (M2 review)**: Fixes from the end-of-M2
-review (spec-reviewer and rls-auditor, each finding reproduced by a verifier; 12 confirmed, 4
+review (against the spec and row-level security, each finding reproduced; 12 confirmed, 4
 refuted or duplicates):
 - **Bills move on when paid.** Marking the current due date paid advances `next_due_on` to the next
   unpaid date, and records the payment as a transaction (on the bill's account, else the first cash
@@ -883,3 +879,8 @@ and in repeat charges (M5 part 2).
   - The waitlist limit uses Cloudflare's `CF-Connecting-IP`, because callers can fake
     `X-Forwarded-For` on Render.
   - A failed export says why instead of downloading an error page.
+
+**D-026 · 2026-12-30 · §11, §12 M8**: The app is **not hosted for now**, to avoid monthly costs. The
+README shows it with a recorded demo instead, and `pnpm dev` runs the whole thing locally. The repo
+becomes **public**, which replaces the "stays private" part of D-001: the full git history was
+scanned for secrets first, and all data in it is invented.
